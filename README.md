@@ -69,6 +69,7 @@ code_projects:
     project: /path/to/web
     base: main
     allow_pr: false
+    ci_fixes: false
 code_slots: 2
 ```
 
@@ -95,7 +96,8 @@ Owners and members can both start and steer Kanban jobs. Use trusted senders onl
 ## Optional integrations
 
 - **T3 Code.** When Hermes launches a thread through T3 tools, Resident follows it with the local `t3` CLI. Questions and results return to the original session. SQLite keeps the watch across gateway restarts.
-- **Pull request review.** Set `review: true` to request a second model’s review. This can spend model credits and ask the original worker to **push fixes** up to twice. Leave it off for read-only use. Resident itself has no merge command.
+- **CI fixes.** With `allow_pr: true` and `ci_fixes: true` on a repo, Resident can ask the original worker to fix failing checks and push to its own PR branch. Text **status** to see the current fix round. CI and review share a limit of two automatic attempts per job.
+- **Pull request review.** Set `review: true` to request a second model’s review. This can spend model credits and ask the original worker to **push fixes** up to twice. Leave both automatic fix paths off to avoid follow-up pushes. Resident itself has no merge command.
 - **Intake.** Schedule checks for failed CI on `main`, labeled issues, or failed production deployments. Nothing is scheduled by installing the plugin.
 - **Chat controls.** The optional `hermes-one-turn` plugin handles `bubbles on`, `bubbles off` and `bubbles 1` through `bubbles 5`. Hermes’s own steer mode can fold double texts into a running turn.
 

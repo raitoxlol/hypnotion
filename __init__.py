@@ -274,11 +274,11 @@ def register(ctx) -> None:
     t3_bin = str(ctx.get_config("t3_bin", default="") or shutil.which("t3")
                  or os.path.expanduser("~/.local/bin/t3"))
     review = ctx.get_config("review", default=False) is True
+    projects = projects_from(ctx.get_config("code_projects", default={}) or {})
+    fixes = any(p["allow_pr"] and p["ci_fixes"] for p in projects.values())
     watch = T3Watch(plugin_db("resident", "t3.db"), show=_t3_show(t3_bin), deliver=_injector(ctx),
                     start_review=_t3_start_review(t3_bin) if review else None,
-                    send=_t3_send(t3_bin) if review else None, paused=lambda: pause.paused)
-
-    projects = projects_from(ctx.get_config("code_projects", default={}) or {})
+                    send=_t3_send(t3_bin) if review or fixes else None, paused=lambda: pause.paused)
 
     def can_code(actor, platform):
         member = find_member(roster, actor)

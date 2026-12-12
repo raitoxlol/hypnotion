@@ -52,7 +52,8 @@ def projects_from(config):
         if repo.lower() in projects:
             raise ValueError("Duplicate repository in code_projects")
         projects[repo.lower()] = {"project": entry["project"].strip(), "base": entry["base"].strip(),
-                                  "allow_pr": entry.get("allow_pr") is True}
+                                  "allow_pr": entry.get("allow_pr") is True,
+                                  "ci_fixes": entry.get("ci_fixes") is True}
     return projects
 
 
@@ -170,7 +171,7 @@ class Engineering:
             pending, _, title, raw = row
             spec = json.loads(raw)
             project = self.projects.get(spec["repo"])
-            if (not project or any(spec[k] != v for k, v in project.items())
+            if (not project or any(spec.get(k, False) != v for k, v in project.items())
                     or not self.authorized(spec["actor"], spec["platform"])):
                 delivered += self._blocked(row, "Project settings or owner access changed. Check the configuration.")
                 continue
@@ -182,6 +183,8 @@ class Engineering:
                 delivered += self._blocked(row, UNKNOWN)
                 continue
             metadata = {k: spec[k] for k in ("repo", "branch", "base", "pr")}
+            if spec["pr"] and project["ci_fixes"]:
+                metadata["ci_project"] = project["project"]
             try:
                 with self.lock, self.conn:
                     self.conn.execute(
@@ -231,14 +234,16 @@ def pull_request(spec):
     if not isinstance(checks, list) or any(not isinstance(c, dict) for c in checks):
         return data["url"], data["headRefOid"], "checks unverified"
     states = {str(c.get("conclusion") or c.get("state") or "PENDING").upper() for c in checks}
-    if states & {"ERROR", "FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE"}:
+    if data.get("isDraft") is not False:
+        result = "draft PR"
+    elif states & {"TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE"}:
+        result = "CI blocked"
+    elif states & {"ERROR", "FAILURE"}:
         result = "CI failed"
     elif states - {"SUCCESS", "SKIPPED", "NEUTRAL"}:
         result = "CI pending"
     elif "SUCCESS" not in states:
         result = "no passing checks reported"
-    elif data.get("isDraft") is not False:
-        result = "draft PR"
     else:
         result = "CI passed"
     return data["url"], data["headRefOid"], result

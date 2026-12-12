@@ -14,7 +14,7 @@ PULL = "https://github.com/team/web/pull/9"
 
 
 class World:
-    def __init__(self, db, project="project-id", binary="t3", slots=2, review=False):
+    def __init__(self, db, project="project-id", binary="t3", slots=2, review=False, ci_fixes=False):
         self.sent, self.started, self.reviews, self.threads = [], [], [], {}
         self.now = 1000
         self.paused = False
@@ -23,7 +23,8 @@ class World:
         self.watch = resident.T3Watch(
             self.conn, self.threads.get, self.deliver, now=lambda: self.now, paused=lambda: self.paused,
             start_review=self.review if review else None)
-        projects = eng.projects_from({REPO: {"project": project, "base": "main", "allow_pr": True}})
+        projects = eng.projects_from({REPO: {
+            "project": project, "base": "main", "allow_pr": True, "ci_fixes": ci_fixes}})
         self.queue = self.watch.engineering = eng.Engineering(
             self.watch, projects, slots, binary, lambda actor, platform: self.access and actor == "owner")
 
@@ -155,8 +156,8 @@ print(json.dumps({"threadId":branch.split("/")[-1]}))
 
 
 @pytest.fixture
-def pr(tmp_path, monkeypatch):
-    w = World(tmp_path / "jobs.db", review=True)
+def pr(tmp_path, monkeypatch, request):
+    w = World(tmp_path / "jobs.db", review=True, ci_fixes=getattr(request, "param", False))
     monkeypatch.setattr(eng, "launch", w.launch)
     w.enqueue(pr=True)
     w.watch.poll_once()
@@ -231,3 +232,99 @@ def test_missing_final_reply_eventually_releases_slot(tmp_path, monkeypatch):
     w.now += 86401
     assert w.watch.poll_once() == 1 and len(w.started) == 2
     assert "blocker" in w.sent[0][1]
+
+
+@pytest.fixture
+def failing(pr, monkeypatch):
+    w, data = pr
+    data["statusCheckRollup"] = [{"conclusion": "FAILURE", "name": "untrusted check name"}]
+    monkeypatch.setattr(eng, "local_commit", lambda *args: data["headRefOid"])
+    fixes = []
+    w.watch._send = lambda *args: fixes.append(args) or True
+    return w, data, fixes
+
+
+def test_ci_fixes_default_off_even_with_review(failing):
+    w, _, fixes = failing
+    w.queue.projects[REPO]["ci_fixes"] = True  # cannot opt in retroactively
+    assert w.watch.poll_once() == 1
+    assert not fixes and "CI failed" in w.sent[0][1]
+
+
+@pytest.mark.parametrize("pr", [True], indirect=True)
+@pytest.mark.parametrize("reason", ["paused", "revoked", "different base", "draft", "cancelled", "head mismatch"])
+def test_ci_fix_requires_matching_live_permissions_and_commit(failing, reason, monkeypatch):
+    w, data, fixes = failing
+    if reason == "paused":
+        w.paused = True
+    elif reason == "revoked":
+        w.queue.projects[REPO]["allow_pr"] = False
+    elif reason == "different base":
+        w.queue.projects[REPO]["base"] = "dev"
+    elif reason == "draft":
+        data["isDraft"] = True
+    elif reason == "cancelled":
+        data["statusCheckRollup"] = [{"conclusion": "CANCELLED"}]
+    else:
+        monkeypatch.setattr(eng, "local_commit", lambda *args: "b"*40)
+    assert w.watch.poll_once() == 1 and not fixes and not w.reviews
+    assert "ship it?" not in w.sent[0][1]
+
+
+@pytest.mark.parametrize("pr", [True], indirect=True)
+def test_failed_ci_to_green_without_a_review_or_chat_noise(failing):
+    w, data, fixes = failing
+    w.watch._start_review = None
+    assert w.watch.poll_once() == 0 and not w.sent
+    assert w.watch.open_in_chat("here")[0][1] == "fix round 1"
+    tid, message = fixes[0]
+    assert tid == "t1" and PULL in message and "a"*40 in message and "untrusted check name" not in message
+    w.threads[tid]["thread"]["latestRunId"] = "r2"
+    data.update(headRefOid="b"*40, statusCheckRollup=[{"state": "SUCCESS"}])
+    assert w.watch.poll_once() == 1 and "CI passed" in w.sent[0][1]
+    assert len(fixes) == 1 and not w.reviews
+
+
+@pytest.mark.parametrize("pr", [True], indirect=True)
+def test_no_second_ci_fix_for_same_head_after_restart(failing, tmp_path):
+    w, _, fixes = failing
+    assert w.watch.poll_once() == 0 and len(fixes) == 1
+    w.conn.close()
+    fresh = World(tmp_path / "jobs.db", ci_fixes=True)
+    fresh.watch._send = w.watch._send
+    fresh.finish()
+    assert fresh.watch.poll_once() == 0  # still seeing original run
+    fresh.threads["t1"]["thread"]["latestRunId"] = "r2"
+    assert fresh.watch.poll_once() == 1 and len(fixes) == 1
+    assert "CI failed" in fresh.sent[0][1]
+
+
+@pytest.mark.parametrize("pr", [True], indirect=True)
+def test_ci_and_fast_review_fixes_share_one_budget(failing):
+    w, data, fixes = failing
+    assert w.watch.poll_once() == 0
+    worker = w.threads["t1"]["thread"]
+    worker["latestRunId"] = "r2"
+    data.update(headRefOid="b"*40, statusCheckRollup=[{"state": "SUCCESS"}])
+    assert w.watch.poll_once() == 0 and w.reviews
+    w.finish("review", text="VERDICT: fix: cover redirects")
+
+    def immediate(tid, prompt):
+        fixes.append((tid, prompt))
+        worker["latestRunId"] = "r3"
+        return True
+
+    w.watch._send = immediate
+    assert w.watch.poll_once() == 0
+    assert len(fixes) == 2 and "redirects" in fixes[-1][1]
+    data.update(headRefOid="c"*40, statusCheckRollup=[{"state": "FAILURE"}])
+    assert w.watch.poll_once() == 1 and len(fixes) == 2
+    assert "CI failed" in w.sent[0][1]
+
+
+@pytest.mark.parametrize("pr", [True], indirect=True)
+def test_uncertain_fix_becomes_one_blocker(failing):
+    w, _, _ = failing
+    w.watch._send = lambda *args: False
+    assert w.watch.poll_once() == 1 and w.watch.poll_once() == 0
+    assert "fix unconfirmed" in w.sent[0][1] and PULL in w.sent[0][1]
