@@ -1,0 +1,11 @@
+--- node_modules/@spectrum-ts/imessage/dist/index.js.orig	2026-12-11 20:33:15.689409090 +0900
++++ node_modules/@spectrum-ts/imessage/dist/index.js	2026-12-11 20:33:15.702954868 +0900
+@@ -2183,7 +2183,7 @@
+ const isUnvotedPollEvent = (event) => event.delta.type === "unvoted";
+ const toCachedPoll = (input) => {
+ 	const poll = asPoll({
+-		title: input.title,
++		title: input.title || "Poll",
+ 		options: input.options.map((optionInfo) => ({ title: optionInfo.text }))
+ 	});
+ 	const optionsByIdentifier = /* @__PURE__ */ new Map();

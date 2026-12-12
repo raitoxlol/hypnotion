@@ -1,0 +1,373 @@
+"""Resident follows background work back to the Hermes chat that started it."""
+from __future__ import annotations
+
+import asyncio
+import fcntl
+import json
+import logging
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+
+from .core import TERMINAL, build_roster, find_member
+from .resident import BACKGROUND_SCHEMA, STEER_SCHEMA, Resident, parse_tool_result
+from .store import JobStore
+from .qol import TurnAcks, bubbles_command, is_status, status_text
+from .pause import Pause
+from .t3watch import REVIEW_PROMPT, T3Watch
+from .ux import REACT_SCHEMA, Reactor, resolve_adapter
+
+logger = logging.getLogger("resident")
+
+
+def _default_assignee() -> str:
+    try:
+        from hermes_cli.config import load_config
+        return str((load_config().get("kanban") or {}).get("default_assignee") or "default")
+    except Exception:
+        return "default"
+
+
+def _release_with_wake(call_tool, card_id: str, session: dict) -> None:
+    """The job was created parked. Switch its chat subscription from notify+wake to wake (the user
+    hears the result from the agent, not the board), then release it. Runs off the turn: the CLI
+    takes seconds. A failed switch still releases the job; the board message is the fallback."""
+    cmd = ["hermes", "kanban", "notify-subscribe", card_id, "--platform", session["platform"],
+           "--chat-id", session["chat_id"], "--delivery-mode", "wake"]
+    if session.get("thread_id"):
+        cmd += ["--thread-id", session["thread_id"]]
+    try:
+        done = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        if done.returncode != 0:
+            logger.warning("resident: wake switch for %s failed: %s", card_id, done.stdout + done.stderr)
+    except (OSError, subprocess.SubprocessError):
+        logger.warning("resident: wake switch for %s failed", card_id, exc_info=True)
+    result = call_tool("kanban_unblock", {"task_id": card_id})
+    if result.get("error"):
+        logger.error("resident: could not release %s: %s", card_id, result)
+
+
+POLL_S = 15
+POLLER_NAME = "resident-t3-poller"
+
+
+def _t3_show(bin_path: str):
+    def show(thread_id: str):
+        try:
+            done = subprocess.run([bin_path, "thread", "show", thread_id, "--json", "--messages", "3"],
+                                  capture_output=True, text=True, timeout=60)
+            return json.loads(done.stdout) if done.returncode == 0 and done.stdout.strip() else None
+        except (OSError, subprocess.SubprocessError, ValueError):
+            logger.debug("resident: t3 thread show %s failed", thread_id, exc_info=True)
+            return None
+    return show
+
+
+REVIEWERS = {"claude": ("codex", "gpt-6.2-sol"), "": ("claudeAgent", "claude-opus-5-5")}
+
+
+def _reviewer_for(worker_provider: str) -> tuple[str, str]:
+    """A different model family from the one that wrote the code."""
+    return REVIEWERS["claude"] if worker_provider.lower().startswith("claude") else REVIEWERS[""]
+
+
+def _t3_start_review(bin_path: str):
+    def start(project_id: str, pr: str, worker_provider: str, title: str):
+        if not project_id:
+            return None
+        provider, model = _reviewer_for(worker_provider)
+        cmd = [bin_path, "thread", "start", project_id, "-", "--title", f"Review: {title}"[:80],
+               "--provider", provider, "--model", model, "--json"]
+        try:
+            done = subprocess.run(cmd, input=REVIEW_PROMPT.format(pr=pr, title=title),
+                                  capture_output=True, text=True, timeout=120)
+        except (OSError, subprocess.SubprocessError):
+            logger.warning("resident: could not start a review for %s", pr, exc_info=True)
+            return None
+        if done.returncode != 0:
+            logger.warning("resident: review start for %s failed: %s", pr, (done.stdout + done.stderr)[:400])
+            return None
+        try:
+            out = json.loads(done.stdout)
+        except ValueError:
+            out = {}
+        tid = (out.get("thread") or {}).get("threadId") or out.get("threadId")
+        if not tid:
+            found = re.search(r"(?:[a-z]+:)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", done.stdout)
+            tid = found.group(0) if found else None
+        return tid
+    return start
+
+
+def _t3_send(bin_path: str):
+    def send(thread_id: str, message: str) -> bool:
+        try:
+            done = subprocess.run([bin_path, "thread", "send", thread_id, "-"], input=message,
+                                  capture_output=True, text=True, timeout=120)
+            return done.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            logger.warning("resident: could not message T3 thread %s", thread_id, exc_info=True)
+            return False
+    return send
+
+
+def _bound_session_key() -> str:
+    try:
+        from gateway.session_context import bound_session_key
+        return bound_session_key() or ""
+    except Exception:
+        return ""
+
+
+def _injector(ctx):
+    def deliver(session_key: str, text: str) -> bool:
+        inject = getattr(ctx, "inject_message", None)
+        if inject is None:
+            logger.warning("resident: this Hermes has no inject_message; T3 results can't be delivered")
+            return False
+        try:
+            ok = bool(inject(text, session_key=session_key))
+            if not ok:
+                logger.warning("resident: %s did not take a T3 result; retrying next poll", session_key)
+            return ok
+        except Exception:
+            logger.warning("resident: could not hand a T3 result to %s", session_key, exc_info=True)
+            return False
+    return deliver
+
+
+def _stop_running_pollers(lock_path=None) -> None:
+    """A plugin reload builds a fresh module, so a module global can't see the old poller.
+    Find every live poller thread by name and set its stop event (older builds kept the
+    event only in the loop's closure)."""
+    for thread in threading.enumerate():
+        if thread.name != POLLER_NAME or not thread.is_alive():
+            continue
+        if lock_path is not None and getattr(thread, "resident_lock_path", lock_path) != lock_path:
+            continue
+        stop = getattr(thread, "resident_stop", None)
+        if stop is None:
+            target = getattr(thread, "_target", None)
+            for cell in getattr(target, "__closure__", None) or ():
+                if isinstance(cell.cell_contents, threading.Event):
+                    stop = cell.cell_contents
+        if stop is not None:
+            stop.set()
+
+
+def _in_agent_worker() -> bool:
+    """Agent turns run in managed worker processes that load plugins too. Only the gateway owns
+    the chat adapters, so only the gateway polls and delivers."""
+    return "managed_worker" in (sys.argv[0] if sys.argv else "")
+
+
+def _is_gateway() -> bool:
+    """Other processes load the profile's plugins too (`hermes serve`, the CLI, cron). Only the
+    gateway owns the chat adapters, so only it may take the lock and deliver."""
+    try:
+        from hermes_cli.observability.shared_metrics_process import current_process_kind
+    except Exception:
+        return True  # an older Hermes without process kinds: fall back to the lock alone
+    return current_process_kind() == "gateway"
+
+
+class _ProcessLock:
+    """At most one polling process per profile, held until that process exits."""
+
+    def __init__(self, path):
+        self.path, self._fh = path, None
+
+    def held(self) -> bool:
+        if self._fh is not None:
+            return True
+        try:
+            fh = open(self.path, "a+")
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return False
+        self._fh = fh
+        return True
+
+    def release(self) -> None:
+        fh, self._fh = self._fh, None
+        if fh is not None:
+            fh.close()
+
+
+# Held on `sys` so a plugin reload (a fresh module) reuses the lock its process already holds.
+_LOCKS: dict = sys.__dict__.setdefault("_resident_poller_locks", {})
+
+
+def _start_poller(watch: T3Watch, lock_path) -> None:
+    """Exactly one poller: none in agent workers, one per process, one process per profile."""
+    _stop_running_pollers(lock_path)
+    if _in_agent_worker():
+        return
+    lock = _LOCKS.setdefault(str(lock_path), _ProcessLock(lock_path))
+    stop = threading.Event()
+
+    def loop() -> None:
+        while not stop.wait(POLL_S):
+            if not _is_gateway():
+                lock.release()  # a lock taken by an older build here would starve the gateway
+                continue
+            if not lock.held():
+                continue
+            try:
+                watch.poll_once()
+            except Exception:
+                logger.warning("resident: T3 poll failed", exc_info=True)
+
+    thread = threading.Thread(target=loop, name=POLLER_NAME, daemon=True)
+    thread.resident_lock_path = lock_path
+    thread.resident_stop = stop
+    thread.start()
+
+
+def _write_intake_settings(ctx) -> None:
+    """intake.py runs outside Hermes (as a heartbeat context_cmd); hand it its settings as a file."""
+    from plugins.plugin_storage import plugin_data_dir
+    cfg = {"discover_repos": ctx.get_config("discover_repos", default=False) is True,
+           "executor_fallback": ctx.get_config("executor_fallback", default=False) is True,
+           "repos": list(ctx.get_config("repos", default=[]) or []),
+           "label": str(ctx.get_config("issue_label", default="resident") or "resident")}
+    try:
+        (plugin_data_dir("resident") / "intake.json").write_text(json.dumps(cfg))
+    except OSError:
+        logger.warning("resident: could not write intake settings", exc_info=True)
+
+
+def register(ctx) -> None:
+    from gateway.session_context import get_session_env
+    from plugins.plugin_storage import plugin_db
+
+    roster = build_roster(ctx.get_config("roster", default={}) or {})
+    platforms = {str(p).lower() for p in (ctx.get_config("platforms", default=["photon"]) or [])}
+    assignee = str(ctx.get_config("assignee", default="") or _default_assignee())
+    if not roster:
+        logger.warning("resident: roster is empty, nobody can start background jobs")
+    allowed = getattr(ctx, "_gateway_injection_allowed", None)
+    if callable(allowed) and not allowed():
+        logger.warning("resident: set plugins.entries.resident.allow_gateway_injection: true, "
+                       "or no T3 result or background job can come back to a chat")
+
+    from agent.memory_provider import spawn_context_thread
+
+    def call_tool(name: str, args: dict) -> dict:
+        return parse_tool_result(ctx.dispatch_tool(name, args))
+
+    def wake(card_id: str, session: dict) -> None:
+        spawn_context_thread(_release_with_wake, name=f"resident-release-{card_id}",
+                             args=(call_tool, card_id, session)).start()
+
+    resident = Resident(
+        roster=roster, platforms=platforms, assignee=assignee, jobs=JobStore(plugin_db("resident")),
+        call_tool=call_tool, session_env=get_session_env, wake=wake,
+    )
+    from plugins.plugin_storage import plugin_data_dir
+    pause = Pause(plugin_data_dir("resident"), roster)
+
+    t3_bin = str(ctx.get_config("t3_bin", default="") or shutil.which("t3")
+                 or os.path.expanduser("~/.local/bin/t3"))
+    review = ctx.get_config("review", default=False) is True
+    watch = T3Watch(plugin_db("resident", "t3.db"), show=_t3_show(t3_bin), deliver=_injector(ctx),
+                    start_review=_t3_start_review(t3_bin) if review else None,
+                    send=_t3_send(t3_bin) if review else None, paused=lambda: pause.paused)
+
+    def on_pre_llm_call(**kw):
+        out = resident.on_pre_llm_call(**kw)
+        if out is None:
+            return None
+        stop = pause.context(watch.running())
+        return {"context": out["context"] + ("\n" + stop if stop else "")}
+
+    ctx.register_hook("pre_llm_call", on_pre_llm_call)
+
+    def on_post_tool_call(tool_name="", args=None, result="", **_):
+        try:
+            if not resident.authorized_chat(resident._session()):
+                return
+            if watch.track(str(tool_name or ""), args, result, _bound_session_key()):
+                logger.info("resident: following T3 work from %s", tool_name)
+        except Exception:
+            logger.warning("resident: could not follow T3 work from %s", tool_name, exc_info=True)
+
+    ctx.register_hook("post_tool_call", on_post_tool_call)
+
+    _write_intake_settings(ctx)
+
+    reactor = Reactor(get_session_env)
+
+    acks = TurnAcks(agent_reacted_since=reactor.reacted_since)
+
+    def chat_status(session_key: str, chat_key: str) -> str:
+        background = []
+        for card_id, title, status in resident.jobs.open_jobs(chat_key, TERMINAL):
+            try:
+                status = resident._refresh(card_id, status)
+            except Exception:
+                pass
+            if status not in TERMINAL:
+                background.append((title, status))
+        return status_text(watch.open_in_chat(session_key), background)
+
+    async def send_status(adapter, chat_id: str, chat_key: str, session_key: str) -> None:
+        try:
+            text = await asyncio.to_thread(chat_status, session_key, chat_key)
+            await adapter.send(chat_id, text)
+        except Exception:
+            logger.warning("resident: status reply failed", exc_info=True)
+
+    def on_dispatch(event=None, gateway=None, **kw):
+        src = getattr(event, "source", None)
+        text = getattr(event, "text", "") or ""
+        try:
+            platform = str(getattr(getattr(src, "platform", None), "value", getattr(src, "platform", ""))).lower()
+            sender = getattr(src, "user_id", None)
+            member = find_member(roster, sender)
+            if member is None or platform not in platforms or not getattr(src, "chat_id", None):
+                return None
+            # This hook runs *before* Hermes authorizes a direct adapter event.
+            authorize = getattr(gateway, "_is_user_authorized_for_source", None)
+            if not callable(authorize) or not authorize(src):
+                return None
+            reactor.on_dispatch(event=event, gateway=gateway, **kw)
+            done = pause.on_inbound(text, (sender,))
+            if done:
+                logger.info("resident: %s by owner", done)
+            chat_id = str(src.chat_id)
+            command = bubbles_command(text) if member.role == "owner" else None
+            if command and getattr(ctx, "has_plugin", lambda _: False)("hermes-one-turn"):
+                return {"action": "rewrite", "text": command}
+            adapter = resolve_adapter(gateway, src)
+            if is_status(text) and adapter is not None:
+                chat_key = f"{platform}:{chat_id}:{getattr(src, 'thread_id', None) or ''}"
+                session_key = gateway._session_key_for_source(src)
+                asyncio.get_running_loop().create_task(send_status(adapter, chat_id, chat_key, session_key))
+                return {"action": "skip", "reason": "resident status"}
+            acks.start(gateway, adapter, chat_id, getattr(event, "message_id", None))
+        except Exception:
+            logger.warning("resident: inbound comforts failed", exc_info=True)
+        return None
+
+    ctx.register_hook("pre_gateway_dispatch", on_dispatch)
+    def react(args, **kw):
+        if not resident.authorized_chat(resident._session()):
+            return json.dumps({"error": "Reactions require a roster member in a configured chat."})
+        return reactor.react(args, **kw)
+
+    ctx.register_tool(name="resident_react", toolset="resident", schema=REACT_SCHEMA, handler=react)
+    _start_poller(watch, plugin_data_dir("resident") / "poller.lock")
+
+    def background(args, **kw):
+        if pause.paused:
+            return json.dumps({"error": "Paused by STOP. Wait for an owner to send RESUME."})
+        return resident.background(args, **kw)
+
+    ctx.register_tool(name="resident_background", toolset="resident", schema=BACKGROUND_SCHEMA,
+                      handler=background)
+    ctx.register_tool(name="resident_steer", toolset="resident", schema=STEER_SCHEMA,
+                      handler=resident.steer)

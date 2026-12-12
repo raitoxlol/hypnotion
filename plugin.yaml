@@ -1,0 +1,48 @@
+name: resident
+version: 0.5.0
+description: "Follow background jobs from iMessage. Resident brings progress, questions and results back to the Hermes chat that started the work."
+provides_tools:
+  - resident_background
+  - resident_steer
+  - resident_react
+provides_hooks:
+  - pre_llm_call
+  - post_tool_call
+  - pre_gateway_dispatch
+config_schema:
+  roster:
+    type: dict
+    default: {}
+    description: "Sender handles mapped to {name, role}. Owners can pause intake and new work."
+  platforms:
+    type: list
+    default: [photon]
+    description: "Hermes platforms that share this roster."
+  assignee:
+    type: str
+    default: ""
+    description: "Kanban profile for background jobs. Defaults to kanban.default_assignee."
+  t3_bin:
+    type: str
+    default: ""
+    description: "Optional T3 CLI path. Defaults to t3 on PATH, then ~/.local/bin/t3."
+  review:
+    type: bool
+    default: false
+    description: "Start T3 reviews on linked PRs. Reviewers can request up to two worker fixes and pushes."
+  repos:
+    type: list
+    default: []
+    description: "GitHub owner/repo names for opt-in CI and issue checks."
+  discover_repos:
+    type: bool
+    default: false
+    description: "When repos is empty, check recently pushed repositories visible to gh."
+  executor_fallback:
+    type: bool
+    default: false
+    description: "Allow the Vercel check to use the profile's Executor login if the local Vercel CLI login fails."
+  issue_label:
+    type: str
+    default: "resident"
+    description: "Report open GitHub issues with this label."

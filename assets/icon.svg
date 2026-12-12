@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Resident">
+  <rect width="128" height="128" rx="30" fill="#151c27"/>
+  <path fill="#ff6746" d="M18 56Q18 50 24 45L56 19Q64 12 72 19L104 45Q110 50 110 56V85Q110 99 96 99H53L31 113Q27 116 27 111V98Q18 95 18 85Z"/>
+  <path fill="#151c27" d="M36 66Q36 51 51 51H77Q92 51 92 66T77 81H51Q36 81 36 66Z"/>
+  <path stroke="#fff2d7" stroke-linecap="round" stroke-width="8" d="M53 63V69M75 63V69"/>
+</svg>
