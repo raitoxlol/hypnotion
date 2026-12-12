@@ -8,6 +8,7 @@ import sqlite3
 import subprocess
 import uuid
 
+from . import blueprint
 from .core import title_from
 
 CODE_SCHEMA = {
@@ -24,6 +25,8 @@ CODE_SCHEMA = {
             "repo": {"type": "string", "description": "Configured owner/repo."},
             "goal": {"type": "string", "description": "The requested change and relevant constraints."},
             "acceptance": {"type": "string", "description": "Observable behavior to verify, including edge cases."},
+            "playbook": {"type": "string", "enum": list(blueprint.PLAYBOOKS),
+                         "description": "Choose the verification approach for this task. Inferred if omitted."},
             "pr": {"type": "boolean", "description": "Open a pull request. Defaults to false."},
         },
         "required": ["repo", "goal", "acceptance"],
@@ -54,10 +57,16 @@ def projects_from(config):
         projects[repo.lower()] = {"project": entry["project"].strip(), "base": entry["base"].strip(),
                                   "allow_pr": entry.get("allow_pr") is True,
                                   "ci_fixes": entry.get("ci_fixes") is True}
+        if "factory" in entry:
+            if not isinstance(entry["factory"], str) or not entry["factory"].startswith("/"):
+                raise ValueError("factory must be an absolute directory")
+            projects[repo.lower()]["factory"] = entry["factory"]
     return projects
 
 
 def brief(spec):
+    kind = spec.get("playbook") or blueprint.playbook(spec["goal"])
+    workflow = spec.get("workflow", "")
     delivery = (
         "The owner requested a PR. After testing, push only this branch, open a PR against "
         f"{spec['base']} in {spec['repo']}, link it in T3 and include its URL."
@@ -70,8 +79,10 @@ def brief(spec):
         "Implement the requested change, add regression coverage, run the relevant checks and inspect the diff. "
         "Commit only your changes. Never merge, deploy or modify the base branch. "
         f"{delivery}\n\nGoal\n{spec['goal']}\n\nAcceptance criteria\n{spec['acceptance']}\n\n"
+        f"Playbook — {kind}\n{blueprint.PLAYBOOKS[kind]}\n{workflow}\n"
         "Report what changed, the commit, tests actually run and their results, plus any gaps. "
         "If blocked, state the blocker and the one decision or action needed. Never invent evidence."
+        + ("\n" + blueprint.RECEIPT if workflow else "")
     )
 
 
@@ -116,10 +127,18 @@ class Engineering:
             return {"error": "Provide the change and its acceptance criteria."}
         if type(pr) is not bool or (pr and not project["allow_pr"]):
             return {"error": "PR delivery is disabled for this project. Ask before switching to local work."}
+        kind = args.get("playbook", blueprint.playbook(goal))
+        if not isinstance(kind, str) or kind not in blueprint.PLAYBOOKS:
+            return {"error": "Choose bugfix, feature, refactor or performance."}
         key = hashlib.sha256(json.dumps([session_key, repo, " ".join(goal.split()), pr]).encode()).hexdigest()
         task_id = uuid.uuid4().hex
-        spec = dict(project, repo=repo, goal=goal, acceptance=acceptance, actor=actor,
+        spec = dict(project, repo=repo, goal=goal, acceptance=acceptance, actor=actor, playbook=kind,
                     platform=platform, pr=pr, branch=f"resident/{task_id[:12]}")
+        if "factory" in project:
+            try:
+                spec["workflow"] = blueprint.load(project["factory"], repo)
+            except (OSError, ValueError, RecursionError, ImportError):
+                return {"error": "Cannot load this project's factory. Check the path and supported blueprint."}
         title = f"{repo} · {title_from(goal)}"
         with self.lock, self.conn:
             self.conn.execute("BEGIN IMMEDIATE")
@@ -132,7 +151,8 @@ class Engineering:
                 "INSERT INTO t3_jobs(thread_id,session_key,title,created_at,state,build,build_key) "
                 "VALUES (?,?,?,?,'queued',?,?)",
                 ("queue:" + task_id, session_key, title, self.watch._now(), json.dumps(spec), key))
-        return {"status": "queued", "title": title, "delivery": "pull request" if pr else "local commit"}
+        return {"status": "queued", "title": title, "playbook": kind,
+                "delivery": "pull request" if pr else "local commit"}
 
     def _claim(self):
         with self.lock, self.conn:
@@ -171,10 +191,19 @@ class Engineering:
             pending, _, title, raw = row
             spec = json.loads(raw)
             project = self.projects.get(spec["repo"])
-            if (not project or any(spec.get(k, False) != v for k, v in project.items())
+            if (not project or project.get("factory") != spec.get("factory")
+                    or any(spec.get(k, False) != v for k, v in project.items())
                     or not self.authorized(spec["actor"], spec["platform"])):
                 delivered += self._blocked(row, "Project settings or owner access changed. Check the configuration.")
                 continue
+            if "factory" in project:
+                try:
+                    current = blueprint.load(project["factory"], spec["repo"])
+                except (OSError, ValueError, RecursionError, ImportError):
+                    current = None
+                if not current or current != spec.get("workflow"):
+                    delivered += self._blocked(row, "Factory changed or unavailable. Check it before resubmitting.")
+                    continue
             if self.watch._paused():
                 self.watch._claim(pending, "launching", "queued")
                 break
@@ -183,6 +212,8 @@ class Engineering:
                 delivered += self._blocked(row, UNKNOWN)
                 continue
             metadata = {k: spec[k] for k in ("repo", "branch", "base", "pr")}
+            if "workflow" in spec:
+                metadata.update(playbook=spec["playbook"], acceptance=spec["acceptance"])
             if spec["pr"] and project["ci_fixes"]:
                 metadata["ci_project"] = project["project"]
             try:
@@ -209,6 +240,11 @@ def local_commit(spec, thread):
     try:
         if git("branch", "--show-current") != spec["branch"]:
             return ""
+        if "playbook" in spec:
+            if git("status", "--porcelain", "--untracked-files=normal"):
+                return ""
+            if not git("diff", "--no-ext-diff", "--name-only", spec["base"] + "...HEAD"):
+                return ""
         return git("rev-list", "-1", spec["base"] + "..HEAD")
     except (OSError, subprocess.SubprocessError, ValueError):
         return ""

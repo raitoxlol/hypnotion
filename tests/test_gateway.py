@@ -134,3 +134,16 @@ def test_registered_code_tool_queues_only_from_owner_session(gateway):
         assert msg == "• team/web · Fix Safari login: queued"
 
     asyncio.run(run())
+
+
+def test_proof_is_an_exact_authorized_shortcut(gateway):
+    async def run():
+        assert gateway.fire("proof of concept") is None
+        gateway.runner._is_user_authorized_for_source = lambda src: False
+        assert gateway.fire("proof") is None
+        gateway.runner._is_user_authorized_for_source = lambda src: True
+        assert gateway.fire("Proof?")["action"] == "skip"
+        _, text = await asyncio.wait_for(gateway.replies.get(), 2)
+        assert "No factory results" in text
+
+    asyncio.run(run())

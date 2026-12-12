@@ -1,5 +1,5 @@
 name: resident
-version: 0.6.0
+version: 0.7.0
 description: "Queue software changes from chat, run isolated T3 workers and bring commits, PRs, checks and blockers back to Hermes."
 provides_tools:
   - resident_code
@@ -26,7 +26,7 @@ config_schema:
   code_projects:
     type: dict
     default: {}
-    description: "Owner-only engineering queue. Map owner/repo to a T3 project ID or path, base branch and optional allow_pr and ci_fixes flags. CI fixes can push to the PR branch."
+    description: "Owner-only engineering queue. Map owner/repo to a T3 project ID or path, base branch and optional factory directory, allow_pr and ci_fixes flags. CI fixes can push to the PR branch."
   code_slots:
     type: int
     default: 2

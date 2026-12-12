@@ -4,7 +4,7 @@ Resident keeps the connection between a chat and the work it started. Hermes own
 
 ## Compatibility
 
-The public release was exercised with Hermes Agent `1.0.0+448.g8444758` on Linux. The plugin uses Python’s standard library and POSIX file locks. Native Windows is unsupported. The offline test suite covers Python 3.11 through 3.14.
+The public release was exercised with Hermes Agent `1.0.0+448.g8444758` on Linux. The plugin uses Python’s standard library and POSIX file locks. The optional factory reader uses ruamel.yaml (included in the tested Hermes environment) or PyYAML 6. Native Windows is unsupported. The offline test suite covers Python 3.11 through 3.14.
 
 Use a trusted profile with in-process plugins. Separate plugin hosts lack the live gateway object needed for status, automatic reactions and the T3 polling loop. Gateway authorization, session routing, process detection and reaction handling depend on internal Hermes interfaces. `hermes plugins validate .` flags private APIs. Check these features after a Hermes upgrade. A managed worker in a separate process may lack access to the adapter for `resident_react`.
 
@@ -13,7 +13,7 @@ Use a trusted profile with in-process plugins. Separate plugin hosts lack the li
 - Hermes authorizes inbound messages. Resident checks the sender against its roster for chat tools and shortcuts. A roster spans the configured platforms. Keep it to Photon unless you trust the same identities everywhere. Use DMs for private jobs. Kanban jobs are shared within a chat and thread. T3 delivery uses the exact gateway session key.
 - The roster controls Resident’s tools. It cannot restrict other Hermes tools, independently launched agents or repository permissions. Keep command approvals and branch protection appropriate for the work. An owner role is not a standing instruction to ship.
 - The profile’s `plugin-data/resident/` directory stores SQLite files, chat and thread identifiers, job titles, PR links, result excerpts, intake settings and the pause flag. Protect it like message history. Hermes also stores Kanban tasks and session history separately. Uninstalling the plugin can leave data behind.
-- Resident adds no analytics. Chat text, job descriptions and results can reach providers already configured in Hermes and T3. Review mode sends the PR link and title to another model. Intake uses local logins as described below.
+- Resident adds no analytics. Chat text, job descriptions and results can reach providers already configured in Hermes and T3. Review mode sends the PR link and title to another model. Factory reviews also include the commit, acceptance criteria and worker evidence. Intake uses local logins as described below.
 
 ## Engineering queue
 
@@ -31,6 +31,38 @@ For an owner’s coding request, Hermes calls `resident_code` with a configured 
 CI and review share two automatic attempts per job. A repeat failure at the same commit goes back to chat. The gateway records each attempt before sending it. If the send is uncertain, check T3 before resubmitting. `STOP` prevents new attempts and allows running workers to finish.
 
 **Permissions.** Enabling `allow_pr` lets the tool accept a PR request. The model is instructed to request a PR only when the owner explicitly asks. The instructions to keep work local and never merge or deploy are prompts. The T3 worker runs with its own permissions. Use a read-only GitHub identity for strict local-only work and protect deployment credentials separately. A worktree isolates file edits and shares the Git repository.
+
+## Factory blueprints
+
+Each project may point `factory` at an absolute directory trusted by the gateway operator. Keep it separate from worker checkouts. Only an operator can select a directory. The repo, Git base, PR permissions and credentials still come from the gateway and T3 configuration. Treat edits to a factory like edits to worker instructions.
+
+The [included example](factory/factory.yaml) targets this repository. It follows [Open Factory Spec 0.1](https://github.com/warpdotdev/open-factory-spec/blob/a2e08ab586c0c962b19a74cec89781c8bd6f88fa/SPEC.md) with the following runtime limits.
+
+- Declare one exact repository and `workerDefaults.model: t3-project-default`. T3 chooses the actual model. Use a single `workers/foreman/worker.md` with only `workerRole: foreman` in its frontmatter.
+- List 1–16 stages with lowercase identifiers, inline prompts, the same foreman and one unconditional `to` per stage. Resident follows the edges from `start.to` through `end` and includes the resulting instructions in one worker brief. The worker handles intermediate stages. Resident checks the final handoff. There is no stage-by-stage scheduler.
+- The adapter rejects unsupported controls such as gates, nested stages, alternate workers, runners and network policies. Use the example as a template. Both input files must be ordinary files of at most 32 KiB each. The loader rejects duplicate keys and symlinked inputs.
+- The queue stores the compiled instructions and checks them again before launch. An unavailable or changed workflow blocks launch. Running jobs retain their playbook and acceptance criteria through review. The gateway drops the instructions after launch and clears the remaining job payload at completion.
+
+### Verification
+
+Hermes can pass `playbook` to `resident_code`. Otherwise Resident infers it from the goal and defaults to feature. These are short, built-in instructions inspired by [pstack’s task playbooks](https://github.com/cursor/plugins/tree/main/pstack). No third-party skill installation or extra model call is required.
+
+| Playbook | Evidence requested |
+| --- | --- |
+| `bugfix` | Reproduction, cause and rerun of the failing case |
+| `feature` | Previous behavior, the new path and an edge case |
+| `refactor` | Characterization tests before and after, plus caller compatibility |
+| `performance` | Measurements on the same workload with units |
+
+With a factory configured, the worker ends its reply with one line such as
+
+```text
+RESIDENT_EVIDENCE {"sha":"<full commit ID>","before":"302 loop","check":"pytest tests/test_login.py","after":"one redirect","passed":true}
+```
+
+Resident checks the structure, a boolean passing result, and the full commit ID against Git or GitHub. Local work also needs a clean worktree and a nonempty diff from the merge base. This checks attribution and completeness of the fields. The worker is responsible for the truth and relevance of its observations. Resident never runs a command from this line. The gate applies to reporting and optional review. A worker with PR permission can already have pushed by this point. Fix rounds require fresh evidence. A reviewer receives the criteria and is asked to test independently.
+
+Text **proof** to see the latest two completed factory reports with evidence or a gap from the last 24 hours in this session. A later change to a PR can invalidate an earlier result. Reports are historical snapshots. Keep credentials and private data out of observations. Members of the same group chat can read the result. As with other reports, undelivered notes can remain on disk beyond a day until Hermes accepts them.
 
 ## Two paths back to chat
 

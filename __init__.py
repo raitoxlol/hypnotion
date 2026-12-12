@@ -76,14 +76,17 @@ def _reviewer_for(worker_provider: str) -> tuple[str, str]:
 
 
 def _t3_start_review(bin_path: str):
-    def start(project_id: str, pr: str, worker_provider: str, title: str):
+    def start(project_id: str, pr: str, worker_provider: str, title: str, *, verification=""):
         if not project_id:
             return None
         provider, model = _reviewer_for(worker_provider)
         cmd = [bin_path, "thread", "start", project_id, "-", "--title", f"Review: {title}"[:80],
                "--provider", provider, "--model", model, "--json"]
         try:
-            done = subprocess.run(cmd, input=REVIEW_PROMPT.format(pr=pr, title=title),
+            prompt = REVIEW_PROMPT.format(pr=pr, title=title)
+            if verification:
+                prompt += "\n\n" + verification
+            done = subprocess.run(cmd, input=prompt,
                                   capture_output=True, text=True, timeout=120)
         except (OSError, subprocess.SubprocessError):
             logger.warning("resident: could not start a review for %s", pr, exc_info=True)
@@ -337,18 +340,20 @@ def register(ctx) -> None:
 
     acks = TurnAcks(agent_reacted_since=reactor.reacted_since)
 
-    def chat_status(session_key: str, chat_key: str, catch_up: bool) -> str:
+    def chat_status(session_key: str, chat_key: str, command: str) -> str:
+        if command == "proof":
+            return watch.reports.proof(session_key)
         jobs = resident.open_jobs(chat_key)
         tracked = watch.open_in_chat(session_key) + watch.reports.pending(session_key)
         active = status_text(tracked, [(job.title, job.status) for job in jobs])
-        if catch_up:
+        if command == "catch up":
             recent = watch.reports.recent(session_key) + resident.jobs.recent(chat_key)
             active = catch_up_text(active if jobs or tracked else "", recent)
         return ("New work paused.\n" if pause.paused else "") + active
 
-    async def send_status(adapter, chat_id: str, chat_key: str, session_key: str, catch_up: bool) -> None:
+    async def send_status(adapter, chat_id: str, chat_key: str, session_key: str, command: str) -> None:
         try:
-            text = await asyncio.to_thread(chat_status, session_key, chat_key, catch_up)
+            text = await asyncio.to_thread(chat_status, session_key, chat_key, command)
             await adapter.send(chat_id, text)
         except Exception:
             logger.warning("resident: status reply failed", exc_info=True)
@@ -375,11 +380,17 @@ def register(ctx) -> None:
             if command and getattr(ctx, "has_plugin", lambda _: False)("hermes-one-turn"):
                 return {"action": "rewrite", "text": command}
             adapter = resolve_adapter(gateway, src)
-            catch_up = is_catch_up(text)
-            if (is_status(text) or catch_up) and adapter is not None:
+            shortcut = None
+            if is_status(text):
+                shortcut = "status"
+            elif is_catch_up(text):
+                shortcut = "catch up"
+            elif text.strip().lower() in {"proof", "proof?"}:
+                shortcut = "proof"
+            if shortcut and adapter is not None:
                 chat_key = f"{platform}:{chat_id}:{getattr(src, 'thread_id', None) or ''}"
                 session_key = gateway._session_key_for_source(src)
-                asyncio.get_running_loop().create_task(send_status(adapter, chat_id, chat_key, session_key, catch_up))
+                asyncio.get_running_loop().create_task(send_status(adapter, chat_id, chat_key, session_key, shortcut))
                 return {"action": "skip", "reason": "resident status"}
             acks.start(gateway, adapter, chat_id, getattr(event, "message_id", None))
         except Exception:

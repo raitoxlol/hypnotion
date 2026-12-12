@@ -1,0 +1,39 @@
+schemaVersion: "0.1"
+name: resident
+repositories:
+  - owner: raitoxlol
+    name: resident
+workerDefaults:
+  model: t3-project-default
+blueprint:
+  worker: foreman
+  start:
+    to: scope
+  stages:
+    scope:
+      worker: foreman
+      prompt: >-
+        Trace the behavior from the caller to the code that owns it. Identify
+        the smallest change that meets the request. Record a baseline using
+        the selected playbook before editing.
+      to: implement
+    implement:
+      worker: foreman
+      prompt: >-
+        Implement one focused change. Keep unrelated cleanup out of the diff.
+        Add a regression check that exercises the requested behavior.
+      to: verify
+    verify:
+      worker: foreman
+      prompt: >-
+        Run the focused check and the relevant project suite. Exercise a nearby
+        failure case. Compare against the baseline, inspect the final diff for
+        unintended changes and remove unnecessary code. If acceptance is unmet,
+        fix it or report the blocker before publishing anything.
+      to: handoff
+    handoff:
+      worker: foreman
+      prompt: >-
+        Commit the verified change. Confirm the worktree is clean. Follow the
+        requested delivery mode and include the evidence for that exact commit.
+      to: end

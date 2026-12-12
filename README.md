@@ -81,11 +81,42 @@ Try “In team/web, fix the CSV exporter for fields with commas. Add a regressio
 
 For non-coding work, try “Draft a release checklist in the background.” Follow up with “Add a rollback check to that job.” Hermes posts the follow-up as a Kanban comment for the worker.
 
+## Run a software factory
+
+For a bug fix, ask “Fix the Safari login loop. Show me the failing case and the same case after the fix.” Resident sends the worker a bugfix playbook. Features, refactors and performance changes get different verification instructions, inspired by [Poteto’s pstack](https://github.com/cursor/plugins/tree/main/pstack).
+
+To require a record of what changed, copy the [factory directory](factory) into a trusted location, set the repository owner and name in [factory.yaml](factory/factory.yaml) and add its absolute directory to the matching project.
+
+```yaml
+code_projects:
+  team/web:
+    project: /path/to/web
+    base: main
+    factory: /path/to/trusted/factory
+```
+
+Restart or reload the plugin. The [foreman](factory/workers/foreman/worker.md) runs four stages in one T3 session. Resident matches the worker’s evidence to the local commit or PR head before it hands the change to a reviewer. Missing or stale evidence comes back as a gap.
+
+> **You**  proof
+>
+> **Resident**  team/web · Fix Safari login · local commit 83cf20ad
+>
+> bugfix · 83cf20ad · worker reported
+>
+> Before — Safari redirected back to login three times
+>
+> Check — pytest tests/test_login.py
+>
+> After — One redirect to the dashboard
+
+*Illustrative output.* Resident checks Git and GitHub directly. Test observations come from the worker. This supports a [linear subset](DESIGN.md#factory-blueprints) of [Open Factory Spec 0.1](https://github.com/warpdotdev/open-factory-spec/blob/main/SPEC.md).
+
 ## From your phone
 
 | Send | What happens |
 | --- | --- |
 | `status` or `what’s running` | Shows tracked work, pending decisions, reports waiting for Hermes, and whether new work is paused. |
+| `proof` | Shows up to two recent factory results in this chat, including the baseline, check and result when available. No model call. |
 | `catch up` or `what did I miss?` | Adds up to five outcomes from this chat over the last 24 hours, including PR links. Neither shortcut uses a model. |
 | A request that takes a while | On supported adapters, 👀 appears after six seconds and ✅ marks the end of the chat turn. The background job may still be working. |
 | `STOP` | An owner pauses new Resident jobs, intake, reviews and automatic fixes across the profile. Work already running can continue. |
@@ -108,7 +139,7 @@ See the [configuration guide](DESIGN.md#optional-settings) for prerequisites, li
 ```sh
 git clone https://github.com/raitoxlol/resident.git
 cd resident
-python -m pip install pytest
+python -m pip install pytest PyYAML
 python -m pytest -q tests
 hermes plugins validate .
 ```

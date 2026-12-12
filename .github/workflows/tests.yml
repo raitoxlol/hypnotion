@@ -17,5 +17,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m pip install 'pytest>=8.4,<10'
+      - run: python -m pip install 'pytest>=8.4,<10' 'PyYAML>=6,<7'
+      - if: matrix.python == '3.14'
+        run: python -m pip install 'ruamel.yaml>=0.18,<0.20'
       - run: python -m pytest -q tests

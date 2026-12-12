@@ -29,12 +29,15 @@ class Reports:
                 link TEXT NOT NULL, note TEXT, claimed_at REAL
             )
         """)
+        if "evidence" not in {row[1] for row in conn.execute("PRAGMA table_info(t3_reports)")}:
+            conn.execute("ALTER TABLE t3_reports ADD COLUMN evidence TEXT")
 
-    def finish(self, tid, session_key, title, outcome, note=None, link="", review_id=None, *, from_state="settling"):
+    def finish(self, tid, session_key, title, outcome, note=None, link="", review_id=None, *,
+               from_state="settling", evidence=None):
         """A NULL note records a quiet outcome, such as an expired watch."""
         with self.lock, self.conn:
             changed = self.conn.execute(
-                "UPDATE t3_jobs SET state='finished', work_text=NULL, claimed_at=NULL, build=NULL, build_key=NULL "
+                "UPDATE t3_jobs SET state='finished', work_text=NULL, evidence=NULL, claimed_at=NULL, build=NULL, build_key=NULL "
                 "WHERE thread_id=? AND session_key=? AND state=?", (tid, session_key, from_state))
             if not changed.rowcount:
                 return 0
@@ -43,8 +46,8 @@ class Reports:
                     "UPDATE t3_jobs SET state='finished', claimed_at=NULL "
                     "WHERE thread_id=? AND parent=? AND state='settling'", (review_id, tid))
             saved = self.conn.execute(
-                "INSERT INTO t3_reports(session_key,finished_at,title,outcome,link,note) VALUES (?,?,?,?,?,?)",
-                (session_key, self.now(), title, outcome, link, note))
+                "INSERT INTO t3_reports(session_key,finished_at,title,outcome,link,note,evidence) VALUES (?,?,?,?,?,?,?)",
+                (session_key, self.now(), title, outcome, link, note, evidence))
         return self._send(saved.lastrowid, session_key, note) if note else 0
 
     def drain(self) -> int:
@@ -82,6 +85,17 @@ class Reports:
                 (key,))
             return [(title, f"{outcome} · delivery pending" + (f" {link}" if link else ""))
                     for title, outcome, link in rows]
+
+    def proof(self, key: str) -> str:
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT title,outcome,evidence,link FROM t3_reports WHERE session_key=? "
+                "AND evidence IS NOT NULL AND finished_at>=? ORDER BY finished_at DESC,id DESC LIMIT 2",
+                (key, self.now() - DAY)).fetchall()
+        if not rows:
+            return "No factory results in this chat in the last 24 hours."
+        return "\n\n".join(f"{title} · {status}\n{proof}" + (f"\n{url}" if url else "")
+                           for title, status, proof, url in rows)
 
     def recent(self, key: str) -> list[Outcome]:
         with self.lock:
