@@ -1,7 +1,8 @@
 name: resident
-version: 0.5.0
-description: "Follow background jobs from iMessage. Resident brings progress, questions and results back to the Hermes chat that started the work."
+version: 0.6.0
+description: "Queue software changes from chat, run isolated T3 workers and bring commits, PRs, checks and blockers back to Hermes."
 provides_tools:
+  - resident_code
   - resident_background
   - resident_steer
   - resident_react
@@ -22,6 +23,14 @@ config_schema:
     type: str
     default: ""
     description: "Kanban profile for background jobs. Defaults to kanban.default_assignee."
+  code_projects:
+    type: dict
+    default: {}
+    description: "Owner-only engineering queue. Map owner/repo to a T3 project ID or path, base branch and optional allow_pr."
+  code_slots:
+    type: int
+    default: 2
+    description: "Concurrent Resident engineering jobs per profile (1 through 8)."
   t3_bin:
     type: str
     default: ""

@@ -6,19 +6,21 @@
 [![License](https://img.shields.io/badge/license-MIT-ff6746)](LICENSE)
 [Releases](https://github.com/raitoxlol/resident/releases) · [How it works](DESIGN.md) · [Report a problem](https://github.com/raitoxlol/resident/issues)
 
-Resident is a Hermes Agent plugin for following long jobs from iMessage. Hand something off, keep chatting, and get the result in the conversation where you asked. Your agent keeps its usual voice.
+**Text your engineering backlog to Hermes.** Resident queues independent changes, runs T3 Code workers in separate Git worktrees and brings commits, pull requests and blockers back to iMessage. You can keep chatting while they work.
 
-> **You**  Check the release notes against the last three PRs in the background.
+> **You**  Fix the login loop in Safari and the CSV export bug in team/web. Open separate PRs.
 >
-> **Hermes**  I’ll check all three.
+> **Hermes**  Queued both. I’ll check that Safari redirects once and that the CSV keeps quoted fields intact.
 >
 > **You**  status
 >
-> **Resident**  • Check release notes: running
+> **Resident**  • team/web · Fix Safari login: waiting on CI
 >
-> **Hermes**  Two entries match. The third PR also changed the default timeout to 30 seconds. I added that to the draft.
+> • team/web · Fix CSV export: in review
+>
+> **Hermes**  The CSV fix is in PR #42. The worker added a regression test for quoted fields. GitHub checks passed and the reviewer cleared it. Ship it?
 
-*Example conversation.* The `status` reply comes straight from the job records without a model call.
+*Example with PR delivery and review enabled.* The status reply uses no model call. Text **catch up** later for recent outcomes, including links.
 
 ## Where Resident fits
 
@@ -35,7 +37,7 @@ For example, after a restart, “also cover Safari” can still refer to the cod
 
 ## Get started
 
-Use a Linux or macOS Hermes gateway with Photon already receiving iMessages. You’ll need a working Hermes Kanban worker for background jobs. You can use Resident without T3 Code, GitHub, Vercel or a separate memory provider.
+Use a Linux or macOS Hermes gateway with Photon already receiving iMessages. For coding, install T3 Code and register the local project. For general background tasks, configure a Hermes Kanban worker. You can use either path independently.
 
 **1. Install** in the Hermes profile that handles your messages.
 
@@ -59,9 +61,24 @@ plugins:
 
 Hermes must also allow that sender. The injection permission lets Resident start a turn to report a T3 result. Kanban uses its own wake subscription. Resident uses the gateway’s live adapters and requires Hermes’s default `in_process` plugin mode. See [compatibility and data handling](DESIGN.md#compatibility) before installing on a shared gateway.
 
-**3. Restart** the gateway when it’s idle. For a managed gateway, run `hermes gateway restart`. Text **status**. A new installation should reply **Nothing running.**
+**3. Connect a repo** for coding jobs. Add this under `plugins.entries.resident.settings` in the same profile. Use the exact GitHub repository name, an existing T3 project path or ID and its local base branch. Skip this step for Kanban-only use.
 
-Try “Use resident_background to draft a three-item release checklist. Don’t change any files.” Then ask “Add a rollback check to that job.” Hermes posts your follow-up as a comment for the worker. The worker needs to read it before it finishes.
+```yaml
+code_projects:
+  team/web:
+    project: /path/to/web
+    base: main
+    allow_pr: false
+code_slots: 2
+```
+
+Only roster owners can queue code changes. T3 uses its configured model and permissions, which can incur costs. The default brief asks for a local commit. To allow PR requests, enable `allow_pr` for the repo and authenticate `gh` on the gateway. See [engineering setup and limits](DESIGN.md#engineering-queue).
+
+**4. Restart** the gateway when it’s idle. For a managed gateway, run `hermes gateway restart`. Text **status**. A new installation should reply **Nothing running.**
+
+Try “In team/web, fix the CSV exporter for fields with commas. Add a regression test and keep it local.” Hermes can call `resident_code` with the goal and acceptance criteria. You get a short commit ID if Resident can verify one on the assigned branch.
+
+For non-coding work, try “Draft a release checklist in the background.” Follow up with “Add a rollback check to that job.” Hermes posts the follow-up as a Kanban comment for the worker.
 
 ## From your phone
 
@@ -73,7 +90,7 @@ Try “Use resident_background to draft a three-item release checklist. Don’t 
 | `STOP` | An owner pauses new Resident jobs, intake, reviews and automatic fixes across the profile. Work already running can continue. |
 | `RESUME` | An owner lifts the pause. |
 
-Owners and members can both start and steer jobs. Use trusted senders only. Everyone in a group can see replies in that group. Resident asks for owner approval before merges and deployments through prompts. **Enforce permissions in Hermes, your Git host and your deployment platform.**
+Owners and members can both start and steer Kanban jobs. Use trusted senders only. Everyone in a group can see replies in that group. Resident asks for owner approval before merges and deployments through prompts. **Enforce permissions in Hermes, your Git host and your deployment platform.**
 
 ## Optional integrations
 

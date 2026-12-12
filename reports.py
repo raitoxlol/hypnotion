@@ -30,12 +30,12 @@ class Reports:
             )
         """)
 
-    def finish(self, tid, session_key, title, outcome, note=None, link="", review_id=None):
+    def finish(self, tid, session_key, title, outcome, note=None, link="", review_id=None, *, from_state="settling"):
         """A NULL note records a quiet outcome, such as an expired watch."""
         with self.lock, self.conn:
             changed = self.conn.execute(
-                "UPDATE t3_jobs SET state='finished', work_text=NULL, claimed_at=NULL "
-                "WHERE thread_id=? AND session_key=? AND state='settling'", (tid, session_key))
+                "UPDATE t3_jobs SET state='finished', work_text=NULL, claimed_at=NULL, build=NULL, build_key=NULL "
+                "WHERE thread_id=? AND session_key=? AND state=?", (tid, session_key, from_state))
             if not changed.rowcount:
                 return 0
             if review_id:

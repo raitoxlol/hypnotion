@@ -15,6 +15,19 @@ Use a trusted profile with in-process plugins. Separate plugin hosts lack the li
 - The profile’s `plugin-data/resident/` directory stores SQLite files, chat and thread identifiers, job titles, PR links, result excerpts, intake settings and the pause flag. Protect it like message history. Hermes also stores Kanban tasks and session history separately. Uninstalling the plugin can leave data behind.
 - Resident adds no analytics. Chat text, job descriptions and results can reach providers already configured in Hermes and T3. Review mode sends the PR link and title to another model. Intake uses local logins as described below.
 
+## Engineering queue
+
+For an owner’s coding request, Hermes calls `resident_code` with a configured `repo`, a `goal`, explicit `acceptance` criteria and an optional boolean `pr`. The tool returns as soon as the request is stored. The gateway launches T3 from its next poll. This path requires an authenticated local `t3` CLI with `thread start --worktree --branch`, Git and an existing T3 project. To steer live threads, configure T3 tools in Hermes too.
+
+1. **Queue.** The owner and repository must be configured. A matching active goal in the same session, repo and delivery mode returns “already active”. Whitespace is normalized. Changing the acceptance field alone does not update an existing job.
+2. **Start.** The gateway checks the roster and project settings again. Each job gets a unique `resident/…` branch and worktree. Set `code_slots` from 1 to 8, default 2. Jobs waiting for input, checks or review occupy a slot. The cap covers this queue, excluding unrelated threads and Kanban. Keep the configured local base up to date. Resident leaves worktrees available for inspection.
+3. **Verify.** For local work, Git must show the assigned branch and a commit beyond its base. For PRs, Resident uses `gh` to find an open, same-repository GitHub PR with the exact head branch and base. It reports failed checks, waits up to 15 minutes for pending or missing checks, and only starts optional review after at least one success and no failures or unfinished checks. Skipped and neutral checks do not count as successes. Draft PRs stay out of review.
+4. **Report.** Resident rechecks the PR, commit and checks before using a review verdict. It reports changed heads and unverified results. The worker reports its own local tests. Resident does not rerun arbitrary test commands or verify that CI covers every acceptance criterion.
+
+`STOP` holds the queue. `RESUME` lets it continue. A crash with an uncertain T3 launch produces a blocker after five minutes instead of an automatic second launch. Check T3 before resubmitting. Queued requests store the goal, acceptance criteria, sender and project details in the profile database. The job drops that payload on successful start, keeping repo, branch, base and delivery mode while active.
+
+**Permissions.** Enabling `allow_pr` lets the tool accept a PR request. The model is instructed to request a PR only when the owner explicitly asks. The instructions to keep work local and never merge or deploy are prompts. The T3 worker runs with its own permissions. Use a read-only GitHub identity for strict local-only work and protect deployment credentials separately. A worktree isolates file edits and shares the Git repository.
+
 ## Two paths back to chat
 
 ### Hermes Kanban
@@ -31,9 +44,9 @@ One gateway poller per profile checks open threads roughly every 15 seconds. An 
 
 When work ends, one SQLite transaction closes the watch and saves a report. If Hermes is unavailable, the next poll retries that saved report before inspecting live threads. A retry never needs to reread the thread or launch another review. Each attempt holds a five-minute claim so other pollers can recover from a crash. A crash after acceptance but before recording it can still cause a duplicate. Acceptance means Hermes queued a turn. Photon delivery and read receipts are separate.
 
-Resident clears the queued text on acceptance. Pending reports persist across restarts until accepted. The poller removes accepted report summaries older than 24 hours. It records expired watches quietly after 15 minutes without a run or 24 hours without thread data. Text `catch up` for recent outcomes across T3 and Kanban, newest first. Kanban uses the board’s completion time when available and otherwise the time Resident observed completion. Existing undated history is excluded. The recap displays titles, states and PR links only.
+Resident clears the queued text on acceptance. Pending reports persist across restarts until accepted. The poller removes accepted report summaries older than 24 hours. It records expired watches after 15 minutes without a run or 24 hours without thread data. Engineering queue jobs report a blocker. Other watches expire quietly. Text `catch up` for recent outcomes across T3 and Kanban, newest first. Kanban uses the board’s completion time when available and otherwise the time Resident observed completion. Existing undated history is excluded. The recap displays titles, states and PR links only.
 
-With review enabled, a linked PR starts a reviewer in the same T3 project. Claude workers use Codex with `gpt-6.2-sol`. Other workers use `claudeAgent` with `claude-opus-5-5`. You need access to those providers for that path. A final `VERDICT: fix: …` can send changes back to the original worker for up to two rounds. A final `VERDICT: ship` prompts the chat agent to ask the owner. An unavailable or interrupted review is reported as unreviewed. Check the PR and its CI before approving.
+With review enabled, an externally launched T3 job with a linked PR starts a reviewer in the same T3 project. Claude workers use Codex with `gpt-6.2-sol`. Other workers use `claudeAgent` with `claude-opus-5-5`. You need access to those providers for that path. A final `VERDICT: fix: …` can send changes back to the original worker for up to two rounds. A final `VERDICT: ship` prompts the chat agent to ask the owner. An unavailable or interrupted review is reported as unreviewed. Check the PR and its CI before approving.
 
 ## Optional settings
 

@@ -1,5 +1,6 @@
 """Run the registered shortcuts with a local adapter, without an account or a model."""
 import asyncio
+import json
 import sqlite3
 import sys
 from types import SimpleNamespace
@@ -13,11 +14,12 @@ OWNER = "+12025550101"
 
 @pytest.fixture
 def gateway(tmp_path, monkeypatch):
-    hooks, env, threads = {}, {}, {}
-    cfg = {"assignee": "default", "roster": {OWNER: "owner"}}
+    hooks, env, threads, tools = {}, {}, {}, {}
+    cfg = {"assignee": "default", "roster": {OWNER: "owner", "+12025550102": "member"},
+           "code_projects": {"team/web": {"project": "web-id", "base": "main"}}}
     ctx = SimpleNamespace(
         get_config=lambda key, default: cfg.get(key, default),
-        register_hook=hooks.__setitem__, register_tool=lambda **kw: None,
+        register_hook=hooks.__setitem__, register_tool=lambda **kw: tools.update({kw["name"]: kw["handler"]}),
         has_plugin=lambda name: False,
     )
     monkeypatch.setitem(sys.modules, "gateway.session_context", SimpleNamespace(
@@ -46,7 +48,7 @@ def gateway(tmp_path, monkeypatch):
         return hooks["pre_gateway_dispatch"](gateway=runner, event=event)
 
     return SimpleNamespace(fire=fire, runner=runner, src=source, replies=replies, pause=tmp_path / "paused",
-                           hooks=hooks, env=env, threads=threads)
+                           hooks=hooks, env=env, threads=threads, tools=tools)
 
 
 def test_status_replies_without_a_turn(gateway):
@@ -108,3 +110,27 @@ def test_follow_up_context_remembers_the_correct_coding_thread(gateway):
     assert tid not in gateway.hooks["pre_llm_call"]()["context"]
     gateway.fire("STOP")
     assert tid not in gateway.hooks["pre_llm_call"]()["context"]
+
+
+def test_registered_code_tool_queues_only_from_owner_session(gateway):
+    args = {"repo": "team/web", "goal": "Fix Safari login", "acceptance": "No redirect loop"}
+    code = gateway.tools["resident_code"]
+    gateway.env.update(HERMES_SESSION_PLATFORM="photon", HERMES_SESSION_ACTOR_ID=OWNER,
+                       HERMES_SESSION_CHAT_ID=gateway.src.chat_id)
+    assert "error" in json.loads(code(args))
+    gateway.env.update(HERMES_SESSION_KEY=gateway.runner._session_key_for_source(gateway.src),
+                       HERMES_SESSION_ACTOR_ID="+12025550102")
+    assert "error" in json.loads(code(args))
+    assert "team/web" not in gateway.hooks["pre_llm_call"]()["context"]
+    gateway.env.update(HERMES_SESSION_ACTOR_ID=OWNER)
+    assert "error" in json.loads(code(dict(args, pr=True)))
+    assert json.loads(code(args))["status"] == "queued"
+    context = gateway.hooks["pre_llm_call"]()["context"]
+    assert "local only" in context and "Already queued" in context
+
+    async def run():
+        assert gateway.fire("status")["action"] == "skip"
+        _, msg = await asyncio.wait_for(gateway.replies.get(), 2)
+        assert msg == "• team/web · Fix Safari login: queued"
+
+    asyncio.run(run())

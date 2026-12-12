@@ -13,6 +13,7 @@ import sys
 import threading
 
 from .core import build_roster, coding_context, find_member
+from .engineering import CODE_SCHEMA, Engineering, projects_from
 from .resident import BACKGROUND_SCHEMA, STEER_SCHEMA, Resident, parse_tool_result
 from .store import JobStore
 from .qol import TurnAcks, bubbles_command, catch_up_text, is_catch_up, is_status, status_text
@@ -277,6 +278,25 @@ def register(ctx) -> None:
                     start_review=_t3_start_review(t3_bin) if review else None,
                     send=_t3_send(t3_bin) if review else None, paused=lambda: pause.paused)
 
+    projects = projects_from(ctx.get_config("code_projects", default={}) or {})
+
+    def can_code(actor, platform):
+        member = find_member(roster, actor)
+        return bool(member and member.role == "owner" and platform.lower() in platforms)
+
+    watch.engineering = Engineering(watch, projects, ctx.get_config("code_slots", default=2), t3_bin, can_code)
+
+    def code(args, **kw):
+        session = resident._session()
+        key = _bound_session_key() if resident.authorized_chat(session) else ""
+        if not key or not can_code(session["actor_id"], session["platform"]):
+            return json.dumps({"error": "Coding jobs require an owner in a configured chat."})
+        if callable(allowed) and not allowed():
+            return json.dumps({"error": "Enable gateway injection before starting coding work."})
+        return json.dumps(watch.engineering.enqueue(args, key, session["actor_id"], session["platform"]))
+
+    ctx.register_tool(name="resident_code", toolset="resident", schema=CODE_SCHEMA, handler=code)
+
     def on_pre_llm_call(**kw):
         out = resident.on_pre_llm_call(**kw)
         if out is None:
@@ -287,7 +307,16 @@ def register(ctx) -> None:
             extra = pause.context(watch.running(key) if key else ())
         else:
             extra = coding_context(watch.active_work(key)) if key else ""
-        return {"context": out["context"] + ("\n" + extra if extra else "")}
+            if key and projects and can_code(session["actor_id"], session["platform"]):
+                names = ", ".join(f"{name} ({'PR allowed' if p['allow_pr'] else 'local only'})"
+                                  for name, p in projects.items())
+                extra += ("\nFor new code changes use resident_code once per independent task in these "
+                          f"repositories: {names}. Confirm the target when ambiguous. Provide a concrete "
+                          "acceptance check. Default to local commits. Only request a PR when explicitly "
+                          "asked. Acknowledge queued work briefly, then let Resident report results.")
+                for title, state in watch.queued(key)[:5]:
+                    extra += f"\nAlready {state}, do not duplicate: {title}"
+        return {"context": out["context"] + ("\n" + extra.strip() if extra else "")}
 
     ctx.register_hook("pre_llm_call", on_pre_llm_call)
 
