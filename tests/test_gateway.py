@@ -147,3 +147,33 @@ def test_proof_is_an_exact_authorized_shortcut(gateway):
         assert "No factory results" in text
 
     asyncio.run(run())
+
+
+def test_batch_tool_and_natural_shortcut_stay_in_the_right_chat(gateway):
+    args = {"changes": [
+        {"repo": "team/web", "goal": "Fix Safari", "acceptance": "No redirect loop"},
+        {"repo": "team/web", "goal": "Fix CSV", "acceptance": "Preserve quoting"},
+    ]}
+    submit = gateway.tools["resident_batch"]
+    gateway.env.update(HERMES_SESSION_PLATFORM="photon", HERMES_SESSION_ACTOR_ID="+12025550102",
+                       HERMES_SESSION_CHAT_ID=gateway.src.chat_id,
+                       HERMES_SESSION_KEY=gateway.runner._session_key_for_source(gateway.src))
+    assert "error" in json.loads(submit(args))
+    assert gateway.fire("What's ready?") is None
+    gateway.env["HERMES_SESSION_ACTOR_ID"] = OWNER
+    assert "resident_batch" in gateway.hooks["pre_llm_call"]()["context"]
+    assert json.loads(submit(args))["status"] == "queued"
+
+    async def run():
+        assert gateway.fire("What's ready for tonight?") is None
+        gateway.runner._is_user_authorized_for_source = lambda src: False
+        assert gateway.fire("What's ready?") is None
+        gateway.runner._is_user_authorized_for_source = lambda src: True
+        assert gateway.fire("What’s ready?")["action"] == "skip"
+        _, text = await asyncio.wait_for(gateway.replies.get(), 2)
+        assert text.splitlines() == ["0 of 2 finished in team/web",
+                                    "1. Fix Safari · queued", "2. Fix CSV · queued"]
+        gateway.src.chat_id = "other-chat"
+        assert gateway.fire("What's ready?") is None
+
+    asyncio.run(run())

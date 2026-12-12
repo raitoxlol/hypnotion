@@ -13,6 +13,7 @@ import re
 import time
 from typing import Any, Callable, Iterable, Optional
 
+from .batches import display_state
 from .reports import Outcome
 
 logger = logging.getLogger("resident")
@@ -36,6 +37,11 @@ def is_status(text: str) -> bool:
     return (text or "").strip().lower() in STATUS_WORDS
 
 
+def is_batch(text: str) -> bool:
+    words = (text or "").strip().lower().replace("’", "'").removesuffix("?")
+    return words in {"what's ready", "whats ready", "how's the batch", "hows the batch", "batch status"}
+
+
 def is_catch_up(text: str) -> bool:
     return (text or "").strip().lower() in {"catch up", "catch up?", "what did i miss", "what did i miss?"}
 
@@ -53,8 +59,7 @@ def catch_up_text(active: str, recent: Iterable[Outcome]) -> str:
 
 def status_text(t3: Iterable[tuple[str, str]], background: Iterable[tuple[str, str]]) -> str:
     """One line per job; plain words, no ids."""
-    words = {"watching": "working", "reviewing": "in review", "settling": "wrapping up"}
-    lines = [f"• {title or 'T3 job'}: {words.get(state, state)}" for title, state in t3]
+    lines = [f"• {title or 'T3 job'}: {display_state(state)}" for title, state in t3]
     lines += [f"• {title or 'background job'}: {status}" for title, status in background]
     return "\n".join(lines) if lines else "Nothing running."
 

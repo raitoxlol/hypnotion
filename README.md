@@ -1,4 +1,4 @@
-![Resident for Hermes Agent and iMessage. Text the task. Get the result.](assets/cover.png)
+[![Resident for Hermes Agent. One text, three pull requests. Watch the 55-second demo.](assets/launch.png)](https://github.com/raitoxlol/resident/releases/download/v0.8.0/Resident.mp4)
 
 # Resident
 
@@ -6,47 +6,45 @@
 [![License](https://img.shields.io/badge/license-MIT-ff6746)](LICENSE)
 [Releases](https://github.com/raitoxlol/resident/releases) · [How it works](DESIGN.md) · [Report a problem](https://github.com/raitoxlol/resident/issues)
 
-**Text your engineering backlog to Hermes.** Resident queues independent changes, runs T3 Code workers in separate Git worktrees and brings commits, pull requests and blockers back to iMessage. You can keep chatting while they work.
+**Keep your Hermes. Give it a coding team.** Resident is an MIT-licensed plugin for [Hermes Agent](https://github.com/NousResearch/hermes-agent). Text a list of changes in iMessage. Your existing Hermes workers can tackle them on separate branches while you keep chatting. You get one recap with the commits, PRs and anything that still needs you.
 
-> **You**  Fix the login loop in Safari and the CSV export bug in team/web. Open separate PRs.
->
-> **Hermes**  Queued both. I’ll check that Safari redirects once and that the CSV keeps quoted fields intact.
->
-> **You**  status
->
-> **Resident**  • team/web · Fix Safari login: waiting on CI
->
-> • team/web · Fix CSV export: in review
->
-> **Hermes**  The CSV fix is in PR #42. The worker added a regression test for quoted fields. GitHub checks passed and the reviewer cleared it. Ship it?
+[Watch the launch film](https://github.com/raitoxlol/resident/releases/download/v0.8.0/Resident.mp4) · [Replay the demo locally](#replay-the-demo) · [Install](#get-started)
 
-*Example with PR delivery and review enabled.* The status reply uses no model call. Text **catch up** later for recent outcomes, including links.
+> **You**  Can you stop the double invites, add quick search and speed up the projects page? Separate PRs please.
+>
+> **Hermes**  On it. I’ll run those separately.
+>
+> **You**  Can you make sure search works with Ctrl K on Windows too?
+>
+> **Hermes**  Yep, I added that to the search job.
+>
+> **Hermes**  All three passed CI. Invites #41 and search #42 both change `routes.mjs`, so I’d review those together. Projects #43 went from 101 queries to one for the same 100 projects.
+
+*Example conversation with PR delivery enabled. The film uses a sample app, local Git commits and simulated GitHub responses. The query count is for that app.*
 
 ## Where Resident fits
 
-Hermes runs the agent. Resident remembers which conversation is waiting for which piece of work.
+Your Hermes chat, model, memory, skills and tools stay in place. Resident runs inside the gateway. It keeps track of the work the conversation started, routes questions back while workers are busy and saves the results across restarts.
 
-| Component | Responsibility |
+| You want to | What runs it |
 | --- | --- |
-| Photon | Carries iMessages and reactions between your phone and the gateway. |
-| Hermes Agent | Runs the gateway, authorizes senders, manages sessions and memory, calls models and tools, and runs Kanban workers. |
-| Resident | Runs inside Hermes as a plugin. It tracks handoffs, reconnects follow-ups to active jobs, and keeps completed T3 reports until Hermes accepts them. |
-| T3 Code (optional) | Runs coding threads and reviews in the project. |
-
-For example, after a restart, “also cover Safari” can still refer to the coding thread you started here. Resident gives Hermes the active thread titles and IDs for this session and tells it to ask when the target is unclear. Hermes chooses the tool and sends the follow-up.
+| Text the agent you already use | Photon carries iMessages. Hermes authorizes the sender and handles the conversation. |
+| Hand off 2–8 independent changes | Resident checks the whole list and queues it. Your Hermes Kanban worker profile can run each change in a separate Git worktree. |
+| See what’s ready | Resident reads local state and returns progress, PR links and blockers for the latest batch without a model call. |
+| Get a second review or retry a failed check | An optional T3 Code project can run a reviewer and send bounded fixes back to the original worker. |
 
 ## Get started
 
-Use a Linux or macOS Hermes gateway with Photon already receiving iMessages. For coding, install T3 Code and register the local project. For general background tasks, configure a Hermes Kanban worker. You can use either path independently.
+Use a Linux or macOS Hermes gateway with Photon already receiving iMessages. The native route needs Git, a configured Hermes worker profile and its Kanban dispatcher. T3 Code is optional.
 
-**1. Install** in the Hermes profile that handles your messages.
+**1. Install** in the profile that handles your messages.
 
 ```sh
 hermes plugins install raitoxlol/resident --enable
 hermes tools enable --platform photon resident
 ```
 
-**2. Add your sender handle** to that profile’s `config.yaml`. Merge these keys into your existing `plugins` section. Replace the example number with the sender ID Photon sees for you. Keep the quotes around phone numbers.
+**2. Connect an owner and a repo** in that profile’s `config.yaml`. Merge these keys into your existing `plugins` section. Replace the phone number, repository name, absolute local path and base. Use the primary checkout and a local branch that already exists.
 
 ```yaml
 plugins:
@@ -57,29 +55,24 @@ plugins:
         platforms: [photon]
         roster:
           "+12025550101": {name: Alex, role: owner}
+        code_slots: 2
+        code_projects:
+          team/web:
+            runner: hermes
+            project: /path/to/web
+            base: main
+            allow_pr: false
 ```
 
-Hermes must also allow that sender. The injection permission lets Resident start a turn to report a T3 result. Kanban uses its own wake subscription. Resident uses the gateway’s live adapters and requires Hermes’s default `in_process` plugin mode. See [compatibility and data handling](DESIGN.md#compatibility) before installing on a shared gateway.
+Hermes must also authorize the sender. Resident needs `in_process` plugin mode and permission to queue a reporting turn. By default, native jobs use the configured Kanban assignee and the `default` board. The worker uses its own profile, model, permissions and credits. Only connect trusted projects and workers. The [configuration guide](DESIGN.md#engineering-queue) covers shared boards, worker limits and supported Hermes interfaces.
 
-**3. Connect a repo** for coding jobs. Add this under `plugins.entries.resident.settings` in the same profile. Use the exact GitHub repository name, an existing T3 project path or ID and its local base branch. Skip this step for Kanban-only use.
+**3. Restart** the gateway when idle with `hermes gateway restart`. Start with two local changes on a test repository. Try “In team/web, fix the CSV quoting bug and add keyboard search. Keep both local and test each one.”
 
-```yaml
-code_projects:
-  team/web:
-    project: /path/to/web
-    base: main
-    allow_pr: false
-    ci_fixes: false
-code_slots: 2
-```
+Ask **what’s ready?** while they work. Resident sends one recap when both finish. If a worker asks you something, answer in the same conversation. Hermes can send that answer back to the waiting card.
 
-Only roster owners can queue code changes. T3 uses its configured model and permissions, which can incur costs. The default brief asks for a local commit. To allow PR requests, enable `allow_pr` for the repo and authenticate `gh` on the gateway. See [engineering setup and limits](DESIGN.md#engineering-queue).
+To request PRs, enable `allow_pr` for the project, authenticate `gh` on the gateway and give the worker permission to push. Say which changes to publish. You decide what merges. A shared file is a reason to inspect two changes together. It doesn’t prove a conflict.
 
-**4. Restart** the gateway when it’s idle. For a managed gateway, run `hermes gateway restart`. Text **status**. A new installation should reply **Nothing running.**
-
-Try “In team/web, fix the CSV exporter for fields with commas. Add a regression test and keep it local.” Hermes can call `resident_code` with the goal and acceptance criteria. You get a short commit ID if Resident can verify one on the assigned branch.
-
-For non-coding work, try “Draft a release checklist in the background.” Follow up with “Add a rollback check to that job.” Hermes posts the follow-up as a Kanban comment for the worker.
+**Already using T3 Code?** Existing entries keep using T3. For a new one, set `runner: t3` and use your T3 project ID or path in `project`. A batch can span repositories and use both runners. You can also omit `code_projects` and use general background jobs such as “Draft the release checklist while I review.”
 
 ## Run a software factory
 
@@ -90,12 +83,13 @@ To require a record of what changed, copy the [factory directory](factory) into 
 ```yaml
 code_projects:
   team/web:
+    runner: hermes
     project: /path/to/web
     base: main
     factory: /path/to/trusted/factory
 ```
 
-Restart or reload the plugin. The [foreman](factory/workers/foreman/worker.md) runs four stages in one T3 session. Resident matches the worker’s evidence to the local commit or PR head before it hands the change to a reviewer. Missing or stale evidence comes back as a gap.
+Restart or reload the plugin. The [foreman](factory/workers/foreman/worker.md) guides one worker through four stages. Resident matches the worker’s evidence to the local commit or PR head before it hands the change to a reviewer. Missing or stale evidence comes back as a gap.
 
 > **You**  proof
 >
@@ -115,6 +109,7 @@ Restart or reload the plugin. The [foreman](factory/workers/foreman/worker.md) r
 
 | Send | What happens |
 | --- | --- |
+| `what’s ready?` or `how’s the batch?` | Lists each change in the latest active or recent batch, including shared paths at completion. Ordinary questions still reach Hermes when there’s no batch here. |
 | `status` or `what’s running` | Shows tracked work, pending decisions, reports waiting for Hermes, and whether new work is paused. |
 | `proof` | Shows up to two recent factory results in this chat, including the baseline, check and result when available. No model call. |
 | `catch up` or `what did I miss?` | Adds up to five outcomes from this chat over the last 24 hours, including PR links. Neither shortcut uses a model. |
@@ -122,17 +117,27 @@ Restart or reload the plugin. The [foreman](factory/workers/foreman/worker.md) r
 | `STOP` | An owner pauses new Resident jobs, intake, reviews and automatic fixes across the profile. Work already running can continue. |
 | `RESUME` | An owner lifts the pause. |
 
-Owners and members can both start and steer Kanban jobs. Use trusted senders only. Everyone in a group can see replies in that group. Resident asks for owner approval before merges and deployments through prompts. **Enforce permissions in Hermes, your Git host and your deployment platform.**
+Owners can queue code changes and steer Hermes coding jobs. Members can start and steer general background jobs. Use trusted senders only. Everyone in a group can see replies in that group. Resident asks for owner approval before merges and deployments through prompts. **Enforce permissions in Hermes, your Git host and your deployment platform.**
 
 ## Optional integrations
 
 - **T3 Code.** When Hermes launches a thread through T3 tools, Resident follows it with the local `t3` CLI. Questions and results return to the original session. SQLite keeps the watch across gateway restarts.
-- **CI fixes.** With `allow_pr: true` and `ci_fixes: true` on a repo, Resident can ask the original worker to fix failing checks and push to its own PR branch. Text **status** to see the current fix round. CI and review share a limit of two automatic attempts per job.
-- **Pull request review.** Set `review: true` to request a second model’s review. This can spend model credits and ask the original worker to **push fixes** up to twice. Leave both automatic fix paths off to avoid follow-up pushes. Resident itself has no merge command.
+- **T3 CI fixes.** With `allow_pr: true` and `ci_fixes: true` on a repo, Resident can ask the original worker to fix failing checks and push to its own PR branch. Text **status** to see the current fix round. CI and review share a limit of two automatic attempts per job.
+- **T3 pull request review.** Set `review: true` to request a second model’s review. This can spend model credits and ask the original worker to **push fixes** up to twice. Leave both automatic fix paths off to avoid follow-up pushes. Resident itself has no merge command.
 - **Intake.** Schedule checks for failed CI on `main`, labeled issues, or failed production deployments. Nothing is scheduled by installing the plugin.
 - **Chat controls.** The optional `hermes-one-turn` plugin handles `bubbles on`, `bubbles off` and `bubbles 1` through `bubbles 5`. Hermes’s own steer mode can fold double texts into a running turn.
 
 See the [configuration guide](DESIGN.md#optional-settings) for prerequisites, limits and troubleshooting.
+
+## Replay the demo
+
+[Download the v0.8.0 replay](https://github.com/raitoxlol/resident/releases/download/v0.8.0/Resident-Replay.zip) and unpack it. Run the following in the extracted `Resident-Replay` folder with Git, Node.js 20+ and [uv](https://docs.astral.sh/uv/) installed.
+
+```sh
+uv run --no-project --with-requirements requirements.txt python -B replay.py
+```
+
+The replay includes the plugin and a sample app. It creates eight worktrees, exercises a failing shortcut test, counts SQLite queries and restarts the queue with a recap waiting. GitHub, T3 and chat responses are simulated. You can try it without configuring Hermes or paying for model calls. The [Hermes integration test](#development) separately exercises the actual Kanban dispatcher.
 
 ## Development
 
@@ -144,6 +149,6 @@ python -m pytest -q tests
 hermes plugins validate .
 ```
 
-The tests run offline without Hermes. Validation requires the Hermes CLI. For bug reports, include your Hermes version and a minimal reproduction. Remove phone numbers, credentials and private chat content.
+The unit tests run offline without Hermes. Validation requires the Hermes CLI. For a full integration check, run `python tests/hermes_smoke.py` with the Python environment that contains Hermes. It uses an isolated board, a temporary repository and the real dispatcher. A test callback supplies the work in place of a paid model. For bug reports, include your Hermes version and a minimal reproduction. Remove phone numbers, credentials and private chat content.
 
-[MIT](LICENSE) · Built by [raitoxlol](https://github.com/raitoxlol)
+[MIT](LICENSE) · Built by [raitoxlol](https://github.com/raitoxlol) · Artwork includes [GitHub Octicons](assets/octicons-LICENSE.txt)

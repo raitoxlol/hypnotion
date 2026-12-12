@@ -34,12 +34,14 @@ BACKGROUND_SCHEMA = {
 
 STEER_SCHEMA = {
     "name": "resident_steer",
-    "description": "Pass a follow-up or change of plan from the user to a running background job.",
+    "description": "Pass a follow-up to a background job or a Hermes coding worker with a kanban: ID.",
     "parameters": {
         "type": "object",
         "properties": {
             "job": {"type": "string", "description": "Job id from resident_background or the Resident context."},
             "message": {"type": "string", "description": "The follow-up, in the user's words."},
+            "resume": {"type": "boolean", "description": "Only for a kanban: coding job waiting for input, "
+                       "when the owner answers its question. Defaults to false."},
         },
         "required": ["job", "message"],
     },

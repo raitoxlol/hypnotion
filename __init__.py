@@ -12,11 +12,12 @@ import subprocess
 import sys
 import threading
 
+from . import hermes_jobs
 from .core import build_roster, coding_context, find_member
-from .engineering import CODE_SCHEMA, Engineering, projects_from
+from .engineering import BATCH_SCHEMA, CODE_SCHEMA, Engineering, projects_from
 from .resident import BACKGROUND_SCHEMA, STEER_SCHEMA, Resident, parse_tool_result
 from .store import JobStore
-from .qol import TurnAcks, bubbles_command, catch_up_text, is_catch_up, is_status, status_text
+from .qol import TurnAcks, bubbles_command, catch_up_text, is_batch, is_catch_up, is_status, status_text
 from .pause import Pause
 from .t3watch import REVIEW_PROMPT, T3Watch
 from .ux import REACT_SCHEMA, Reactor, resolve_adapter
@@ -223,7 +224,7 @@ def _start_poller(watch: T3Watch, lock_path) -> None:
             try:
                 watch.poll_once()
             except Exception:
-                logger.warning("resident: T3 poll failed", exc_info=True)
+                logger.warning("resident: engineering poll failed", exc_info=True)
 
     thread = threading.Thread(target=loop, name=POLLER_NAME, daemon=True)
     thread.resident_lock_path = lock_path
@@ -256,7 +257,7 @@ def register(ctx) -> None:
     allowed = getattr(ctx, "_gateway_injection_allowed", None)
     if callable(allowed) and not allowed():
         logger.warning("resident: set plugins.entries.resident.allow_gateway_injection: true, "
-                       "or T3 results cannot return to the chat")
+                       "or coding results cannot return to the chat")
 
     from agent.memory_provider import spawn_context_thread
 
@@ -277,7 +278,7 @@ def register(ctx) -> None:
     t3_bin = str(ctx.get_config("t3_bin", default="") or shutil.which("t3")
                  or os.path.expanduser("~/.local/bin/t3"))
     review = ctx.get_config("review", default=False) is True
-    projects = projects_from(ctx.get_config("code_projects", default={}) or {})
+    projects = projects_from(ctx.get_config("code_projects", default={}) or {}, assignee)
     fixes = any(p["allow_pr"] and p["ci_fixes"] for p in projects.values())
     watch = T3Watch(plugin_db("resident", "t3.db"), show=_t3_show(t3_bin), deliver=_injector(ctx),
                     start_review=_t3_start_review(t3_bin) if review else None,
@@ -289,16 +290,23 @@ def register(ctx) -> None:
 
     watch.engineering = Engineering(watch, projects, ctx.get_config("code_slots", default=2), t3_bin, can_code)
 
-    def code(args, **kw):
+    def submit(args, enqueue):
         session = resident._session()
         key = _bound_session_key() if resident.authorized_chat(session) else ""
         if not key or not can_code(session["actor_id"], session["platform"]):
             return json.dumps({"error": "Coding jobs require an owner in a configured chat."})
         if callable(allowed) and not allowed():
             return json.dumps({"error": "Enable gateway injection before starting coding work."})
-        return json.dumps(watch.engineering.enqueue(args, key, session["actor_id"], session["platform"]))
+        return json.dumps(enqueue(args, key, session["actor_id"], session["platform"]))
+
+    def code(args, **kw):
+        return submit(args, watch.engineering.enqueue)
+
+    def batch(args, **kw):
+        return submit(args, watch.engineering.enqueue_batch)
 
     ctx.register_tool(name="resident_code", toolset="resident", schema=CODE_SCHEMA, handler=code)
+    ctx.register_tool(name="resident_batch", toolset="resident", schema=BATCH_SCHEMA, handler=batch)
 
     def on_pre_llm_call(**kw):
         out = resident.on_pre_llm_call(**kw)
@@ -311,13 +319,14 @@ def register(ctx) -> None:
         else:
             extra = coding_context(watch.active_work(key)) if key else ""
             if key and projects and can_code(session["actor_id"], session["platform"]):
-                names = ", ".join(f"{name} ({'PR allowed' if p['allow_pr'] else 'local only'})"
+                names = ", ".join(f"{name} ({p.get('runner', 't3')}, {'PR allowed' if p['allow_pr'] else 'local only'})"
                                   for name, p in projects.items())
-                extra += ("\nFor new code changes use resident_code once per independent task in these "
-                          f"repositories: {names}. Confirm the target when ambiguous. Provide a concrete "
+                extra += ("\nUse resident_code for one change or related edits. For 2–8 independent changes "
+                          "from one request use resident_batch once for a single recap. Never split dependent "
+                          f"work across branches. Repositories: {names}. Confirm an ambiguous target. Give each a concrete "
                           "acceptance check. Default to local commits. Only request a PR when explicitly "
                           "asked. Acknowledge queued work briefly, then let Resident report results.")
-                for title, state in watch.queued(key)[:5]:
+                for title, state in watch.queued(key)[:8]:
                     extra += f"\nAlready {state}, do not duplicate: {title}"
         return {"context": out["context"] + ("\n" + extra.strip() if extra else "")}
 
@@ -343,6 +352,9 @@ def register(ctx) -> None:
     def chat_status(session_key: str, chat_key: str, command: str) -> str:
         if command == "proof":
             return watch.reports.proof(session_key)
+        if command == "batch":
+            latest = watch.reports.batch(session_key) or "No active or recent batches in this chat."
+            return ("New work paused.\n" if pause.paused else "") + latest
         jobs = resident.open_jobs(chat_key)
         tracked = watch.open_in_chat(session_key) + watch.reports.pending(session_key)
         active = status_text(tracked, [(job.title, job.status) for job in jobs])
@@ -383,6 +395,8 @@ def register(ctx) -> None:
             shortcut = None
             if is_status(text):
                 shortcut = "status"
+            elif projects and is_batch(text) and watch.reports.has_batch(gateway._session_key_for_source(src)):
+                shortcut = "batch"
             elif is_catch_up(text):
                 shortcut = "catch up"
             elif text.strip().lower() in {"proof", "proof?"}:
@@ -411,7 +425,12 @@ def register(ctx) -> None:
             return json.dumps({"error": "Paused by STOP. Wait for an owner to send RESUME."})
         return resident.background(args, **kw)
 
+    def steer(args, **kw):
+        if str(args.get("job") or "").startswith(hermes_jobs.PREFIX):
+            return submit(args, watch.engineering.steer)
+        return resident.steer(args, **kw)
+
     ctx.register_tool(name="resident_background", toolset="resident", schema=BACKGROUND_SCHEMA,
                       handler=background)
     ctx.register_tool(name="resident_steer", toolset="resident", schema=STEER_SCHEMA,
-                      handler=resident.steer)
+                      handler=steer)

@@ -1,8 +1,9 @@
 name: resident
-version: 0.7.0
-description: "Queue software changes from chat, run isolated T3 workers and bring commits, PRs, checks and blockers back to Hermes."
+version: 0.8.0
+description: "Hand Hermes a list of changes. Run Hermes or T3 workers on separate branches and get one recap with commits, PRs, blockers and shared files."
 provides_tools:
   - resident_code
+  - resident_batch
   - resident_background
   - resident_steer
   - resident_react
@@ -26,7 +27,7 @@ config_schema:
   code_projects:
     type: dict
     default: {}
-    description: "Owner-only engineering queue. Map owner/repo to a T3 project ID or path, base branch and optional factory directory, allow_pr and ci_fixes flags. CI fixes can push to the PR branch."
+    description: "Map owner/repo to runner (hermes or t3, default t3), project and base. Hermes uses an absolute repository path and optional Kanban board. CI fixes and automated review require T3."
   code_slots:
     type: int
     default: 2
