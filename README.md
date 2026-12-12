@@ -1,4 +1,4 @@
-[![Resident for Hermes Agent. One text, three pull requests. Watch the 55-second demo.](assets/launch.png)](https://github.com/raitoxlol/resident/releases/download/v0.8.0/Resident.mp4)
+[![Resident for Hermes Agent. Max texts first with a fix before a morning demo. Watch the 60-second film.](assets/morning.png)](https://github.com/raitoxlol/resident/releases/download/v0.8.0/Resident-Morning.mp4)
 
 # Resident
 
@@ -6,21 +6,23 @@
 [![License](https://img.shields.io/badge/license-MIT-ff6746)](LICENSE)
 [Releases](https://github.com/raitoxlol/resident/releases) · [How it works](DESIGN.md) · [Report a problem](https://github.com/raitoxlol/resident/issues)
 
-**Keep your Hermes. Give it a coding team.** Resident is an MIT-licensed plugin for [Hermes Agent](https://github.com/NousResearch/hermes-agent). Text a list of changes in iMessage. Your existing Hermes workers can tackle them on separate branches while you keep chatting. You get one recap with the commits, PRs and anything that still needs you.
+**Your Hermes keeps working between texts.** Resident is an MIT plugin for [Hermes Agent](https://github.com/NousResearch/hermes-agent). Hand off work in iMessage, change the plan with a follow-up and put your phone away. Resident keeps track of open jobs across restarts. When a worker needs you or finishes, Hermes can text you first in the same conversation.
 
-[Watch the launch film](https://github.com/raitoxlol/resident/releases/download/v0.8.0/Resident.mp4) · [Replay the demo locally](#replay-the-demo) · [Install](#get-started)
+[Watch the 60-second film](https://github.com/raitoxlol/resident/releases/download/v0.8.0/Resident-Morning.mp4) · [30-second cut](https://github.com/raitoxlol/resident/releases/download/v0.8.0/Resident-Morning-X.mp4) · [Replay it locally](#replay-the-demo) · [Install](#get-started)
 
-> **You**  Can you stop the double invites, add quick search and speed up the projects page? Separate PRs please.
+> **You, last night**  hey max, usual demo prep?
 >
-> **Hermes**  On it. I’ll run those separately.
+> **Max**  Yep. 3 bullets. Quotes first.
 >
-> **You**  Can you make sure search works with Ctrl K on Windows too?
+> **You**  focus the brief on Windows
 >
-> **Hermes**  Yep, I added that to the search job.
+> **Max**  Got it. Windows first.
 >
-> **Hermes**  All three passed CI. Invites #41 and search #42 both change `routes.mjs`, so I’d review those together. Projects #43 went from 101 queries to one for the same 100 projects.
+> **Max, 7 AM**  Morning. Caught a demo bug. The fix is ready.
 
-*Example conversation with PR delivery enabled. The film uses a sample app, local Git commits and simulated GitHub responses. The query count is for that app.*
+In the film, Max is a Hermes Agent with a saved preference and access to customer feedback. Three jobs run in parallel. By morning, the brief, an unsent team update and a fix for review are in the same thread. The conversation is illustrative. [Scheduled checks](DESIGN.md#intake-checks), PR delivery and the T3 Code reviewer are opt-in.
+
+**Building software?** [Watch one text turn into three pull requests](https://github.com/raitoxlol/resident/releases/download/v0.8.0/Resident.mp4). Hermes or T3 workers take separate branches. You get one recap with results, blockers and any files the changes have in common.
 
 ## Where Resident fits
 
@@ -29,13 +31,14 @@ Your Hermes chat, model, memory, skills and tools stay in place. Resident runs i
 | You want to | What runs it |
 | --- | --- |
 | Text the agent you already use | Photon carries iMessages. Hermes authorizes the sender and handles the conversation. |
+| [Prepare a brief or draft an update](DESIGN.md#general-background-work-with-hermes-kanban) | Hermes assigns a Kanban worker. Resident ties the job to this chat so a follow-up can reach it and a result can come back here. |
 | Hand off 2–8 independent changes | Resident checks the whole list and queues it. Your Hermes Kanban worker profile can run each change in a separate Git worktree. |
 | See what’s ready | Resident reads local state and returns progress, PR links and blockers for the latest batch without a model call. |
 | Get a second review or retry a failed check | An optional T3 Code project can run a reviewer and send bounded fixes back to the original worker. |
 
 ## Get started
 
-Use a Linux or macOS Hermes gateway with Photon already receiving iMessages. The native route needs Git, a configured Hermes worker profile and its Kanban dispatcher. T3 Code is optional.
+Use a Linux or macOS Hermes gateway with Photon already receiving iMessages. General background jobs need a configured Hermes worker profile and a running Kanban dispatcher. Native coding jobs also need Git. T3 Code is optional.
 
 **1. Install** in the profile that handles your messages.
 
@@ -44,7 +47,7 @@ hermes plugins install raitoxlol/resident --enable
 hermes tools enable --platform photon resident
 ```
 
-**2. Connect an owner and a repo** in that profile’s `config.yaml`. Merge these keys into your existing `plugins` section. Replace the phone number, repository name, absolute local path and base. Use the primary checkout and a local branch that already exists.
+**2. Add an owner** in that profile’s `config.yaml`. Merge these keys into your existing `plugins` section. Replace the phone number. For general tasks, keep `platforms` and `roster` under `settings`. For coding, add `code_slots` and `code_projects` and replace the repository name, absolute local path and base. Use the primary checkout and a local branch that already exists.
 
 ```yaml
 plugins:
@@ -66,13 +69,15 @@ plugins:
 
 Hermes must also authorize the sender. Resident needs `in_process` plugin mode and permission to queue a reporting turn. By default, native jobs use the configured Kanban assignee and the `default` board. The worker uses its own profile, model, permissions and credits. Only connect trusted projects and workers. The [configuration guide](DESIGN.md#engineering-queue) covers shared boards, worker limits and supported Hermes interfaces.
 
-**3. Restart** the gateway when idle with `hermes gateway restart`. Start with two local changes on a test repository. Try “In team/web, fix the CSV quoting bug and add keyboard search. Keep both local and test each one.”
+**3. Restart** the gateway when idle with `hermes gateway restart`. Try “Draft a checklist for tomorrow’s demo in the background.” Follow up with “Focus on Windows” and ask “what’s running?”
+
+For a coding project, start with two local changes on a test repository. Try “In team/web, fix the CSV quoting bug and add keyboard search. Keep both local and test each one.”
 
 Ask **what’s ready?** while they work. Resident sends one recap when both finish. If a worker asks you something, answer in the same conversation. Hermes can send that answer back to the waiting card.
 
 To request PRs, enable `allow_pr` for the project, authenticate `gh` on the gateway and give the worker permission to push. Say which changes to publish. You decide what merges. A shared file is a reason to inspect two changes together. It doesn’t prove a conflict.
 
-**Already using T3 Code?** Existing entries keep using T3. For a new one, set `runner: t3` and use your T3 project ID or path in `project`. A batch can span repositories and use both runners. You can also omit `code_projects` and use general background jobs such as “Draft the release checklist while I review.”
+**Already using T3 Code?** Existing entries keep using T3. For a new one, set `runner: t3` and use your T3 project ID or path in `project`. A batch can span repositories and use both runners.
 
 ## Run a software factory
 
@@ -131,13 +136,13 @@ See the [configuration guide](DESIGN.md#optional-settings) for prerequisites, li
 
 ## Replay the demo
 
-[Download the v0.8.0 replay](https://github.com/raitoxlol/resident/releases/download/v0.8.0/Resident-Replay.zip) and unpack it. Run the following in the extracted `Resident-Replay` folder with Git, Node.js 20+ and [uv](https://docs.astral.sh/uv/) installed.
+[Download the v0.8.0 replay](https://github.com/raitoxlol/resident/releases/download/v0.8.0/Resident-Morning-Replay.zip) and unpack it. Run the following in the extracted `Resident-Replay` folder with Git, Node.js 20+ and [uv](https://docs.astral.sh/uv/) installed.
 
 ```sh
 uv run --no-project --with-requirements requirements.txt python -B replay.py
 ```
 
-The replay includes the plugin and a sample app. It creates eight worktrees, exercises a failing shortcut test, counts SQLite queries and restarts the queue with a recap waiting. GitHub, T3 and chat responses are simulated. You can try it without configuring Hermes or paying for model calls. The [Hermes integration test](#development) separately exercises the actual Kanban dispatcher.
+The replay runs the v0.8.0 plugin locally. It routes the Windows follow-up to the brief, reopens the database with three jobs still tracked and checks that repeated events stay quiet. It also creates eight worktrees, runs a shortcut test before and after the fix, counts SQLite queries and recovers a pending recap. Kanban, GitHub, Vercel, T3, workers and chat delivery use fixtures. You can try it without configuring Hermes or paying for model calls. The [Hermes integration test](#development) separately exercises the actual Kanban dispatcher.
 
 ## Development
 
@@ -151,4 +156,4 @@ hermes plugins validate .
 
 The unit tests run offline without Hermes. Validation requires the Hermes CLI. For a full integration check, run `python tests/hermes_smoke.py` with the Python environment that contains Hermes. It uses an isolated board, a temporary repository and the real dispatcher. A test callback supplies the work in place of a paid model. For bug reports, include your Hermes version and a minimal reproduction. Remove phone numbers, credentials and private chat content.
 
-[MIT](LICENSE) · Built by [raitoxlol](https://github.com/raitoxlol) · Artwork includes [GitHub Octicons](assets/octicons-LICENSE.txt)
+[MIT](LICENSE) · Built by [raitoxlol](https://github.com/raitoxlol) · Artwork includes the [Hermes Agent portrait](assets/hermes-LICENSE.txt) and [GitHub Octicons](assets/octicons-LICENSE.txt)
