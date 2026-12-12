@@ -1,0 +1,91 @@
+"""Completed work belongs to the chat, even while Hermes cannot accept the result."""
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+
+logger = logging.getLogger("resident")
+DAY = 24 * 3600
+LEASE = 5 * 60
+
+
+@dataclass(frozen=True)
+class Outcome:
+    at: float
+    title: str
+    status: str
+    link: str = ""
+
+
+class Reports:
+    """Share the watcher's SQLite transaction so closing a job also saves its report."""
+
+    def __init__(self, conn, lock, now, deliver):
+        self.conn, self.lock, self.now, self.deliver = conn, lock, now, deliver
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS t3_reports (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, session_key TEXT NOT NULL,
+                finished_at REAL NOT NULL, title TEXT NOT NULL, outcome TEXT NOT NULL,
+                link TEXT NOT NULL, note TEXT, claimed_at REAL
+            )
+        """)
+
+    def finish(self, tid, session_key, title, outcome, note=None, link="", review_id=None):
+        """A NULL note records a quiet outcome, such as an expired watch."""
+        with self.lock, self.conn:
+            changed = self.conn.execute(
+                "UPDATE t3_jobs SET state='finished', work_text=NULL, claimed_at=NULL "
+                "WHERE thread_id=? AND session_key=? AND state='settling'", (tid, session_key))
+            if not changed.rowcount:
+                return 0
+            if review_id:
+                self.conn.execute(
+                    "UPDATE t3_jobs SET state='finished', claimed_at=NULL "
+                    "WHERE thread_id=? AND parent=? AND state='settling'", (review_id, tid))
+            saved = self.conn.execute(
+                "INSERT INTO t3_reports(session_key,finished_at,title,outcome,link,note) VALUES (?,?,?,?,?,?)",
+                (session_key, self.now(), title, outcome, link, note))
+        return self._send(saved.lastrowid, session_key, note) if note else 0
+
+    def drain(self) -> int:
+        now = self.now()
+        with self.lock, self.conn:
+            self.conn.execute("DELETE FROM t3_reports WHERE note IS NULL AND finished_at < ?", (now - DAY,))
+            pending = self.conn.execute(
+                "SELECT id, session_key, note FROM t3_reports WHERE note IS NOT NULL "
+                "AND (claimed_at IS NULL OR claimed_at < ?) ORDER BY id", (now - LEASE,)).fetchall()
+        return sum(self._send(*row) for row in pending)
+
+    def _send(self, row_id, key, note) -> int:
+        at = self.now()
+        with self.lock, self.conn:
+            claim = self.conn.execute(
+                "UPDATE t3_reports SET claimed_at=? WHERE id=? AND note IS NOT NULL "
+                "AND (claimed_at IS NULL OR claimed_at < ?)", (at, row_id, at - LEASE))
+            if not claim.rowcount:
+                return 0
+        # Never hold a database lock across an external call.
+        try:
+            ok = self.deliver(key, note)
+        except Exception:
+            logger.warning("Resident could not deliver a queued result", exc_info=True)
+            ok = False
+        with self.lock, self.conn:
+            self.conn.execute("UPDATE t3_reports SET claimed_at=NULL, note=? WHERE id=? AND claimed_at=?",
+                              (None if ok else note, row_id, at))
+        return int(bool(ok))
+
+    def pending(self, key: str) -> list[tuple[str, str]]:
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT title,outcome,link FROM t3_reports WHERE session_key=? AND note IS NOT NULL ORDER BY id",
+                (key,))
+            return [(title, f"{outcome} · delivery pending" + (f" {link}" if link else ""))
+                    for title, outcome, link in rows]
+
+    def recent(self, key: str) -> list[Outcome]:
+        with self.lock:
+            return [Outcome(*row) for row in self.conn.execute(
+                "SELECT finished_at,title,outcome,link FROM t3_reports "
+                "WHERE session_key=? AND note IS NULL AND finished_at>=? ORDER BY finished_at DESC, id DESC LIMIT 5",
+                (key, self.now() - DAY))]

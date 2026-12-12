@@ -13,6 +13,8 @@ import re
 import time
 from typing import Any, Callable, Iterable, Optional
 
+from .reports import Outcome
+
 logger = logging.getLogger("resident")
 
 WORKING, DONE = "👀", "✅"
@@ -32,6 +34,21 @@ def bubbles_command(text: str) -> Optional[str]:
 
 def is_status(text: str) -> bool:
     return (text or "").strip().lower() in STATUS_WORDS
+
+
+def is_catch_up(text: str) -> bool:
+    return (text or "").strip().lower() in {"catch up", "catch up?", "what did i miss", "what did i miss?"}
+
+
+def catch_up_text(active: str, recent: Iterable[Outcome]) -> str:
+    latest = sorted(recent, key=lambda item: item.at, reverse=True)[:5]
+    if not latest:
+        return active if active else "Nothing running or new in the last 24 hours."
+    lines = [active, "", "Last 24 hours"] if active else ["Last 24 hours"]
+    for item in latest:
+        line = f"• {item.title or 'T3 job'}: {item.status}"
+        lines.append(f"{line} {item.link}" if item.link else line)
+    return "\n".join(lines)
 
 
 def status_text(t3: Iterable[tuple[str, str]], background: Iterable[tuple[str, str]]) -> str:

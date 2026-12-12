@@ -20,6 +20,19 @@ Resident is a Hermes Agent plugin for following long jobs from iMessage. Hand so
 
 *Example conversation.* The `status` reply comes straight from the job records without a model call.
 
+## Where Resident fits
+
+Hermes runs the agent. Resident remembers which conversation is waiting for which piece of work.
+
+| Component | Responsibility |
+| --- | --- |
+| Photon | Carries iMessages and reactions between your phone and the gateway. |
+| Hermes Agent | Runs the gateway, authorizes senders, manages sessions and memory, calls models and tools, and runs Kanban workers. |
+| Resident | Runs inside Hermes as a plugin. It tracks handoffs, reconnects follow-ups to active jobs, and keeps completed T3 reports until Hermes accepts them. |
+| T3 Code (optional) | Runs coding threads and reviews in the project. |
+
+For example, after a restart, “also cover Safari” can still refer to the coding thread you started here. Resident gives Hermes the active thread titles and IDs for this session and tells it to ask when the target is unclear. Hermes chooses the tool and sends the follow-up.
+
 ## Get started
 
 Use a Linux or macOS Hermes gateway with Photon already receiving iMessages. You’ll need a working Hermes Kanban worker for background jobs. You can use Resident without T3 Code, GitHub, Vercel or a separate memory provider.
@@ -54,7 +67,8 @@ Try “Use resident_background to draft a three-item release checklist. Don’t 
 
 | Send | What happens |
 | --- | --- |
-| `status` or `what’s running` | Lists tracked T3 work and recent open Kanban jobs in this chat. |
+| `status` or `what’s running` | Shows tracked work, pending decisions, reports waiting for Hermes, and whether new work is paused. |
+| `catch up` or `what did I miss?` | Adds up to five outcomes from this chat over the last 24 hours, including PR links. Neither shortcut uses a model. |
 | A request that takes a while | On supported adapters, 👀 appears after six seconds and ✅ marks the end of the chat turn. The background job may still be working. |
 | `STOP` | An owner pauses new Resident jobs, intake, reviews and automatic fixes across the profile. Work already running can continue. |
 | `RESUME` | An owner lifts the pause. |

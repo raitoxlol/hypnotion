@@ -12,10 +12,10 @@ import subprocess
 import sys
 import threading
 
-from .core import TERMINAL, build_roster, find_member
+from .core import build_roster, coding_context, find_member
 from .resident import BACKGROUND_SCHEMA, STEER_SCHEMA, Resident, parse_tool_result
 from .store import JobStore
-from .qol import TurnAcks, bubbles_command, is_status, status_text
+from .qol import TurnAcks, bubbles_command, catch_up_text, is_catch_up, is_status, status_text
 from .pause import Pause
 from .t3watch import REVIEW_PROMPT, T3Watch
 from .ux import REACT_SCHEMA, Reactor, resolve_adapter
@@ -252,7 +252,7 @@ def register(ctx) -> None:
     allowed = getattr(ctx, "_gateway_injection_allowed", None)
     if callable(allowed) and not allowed():
         logger.warning("resident: set plugins.entries.resident.allow_gateway_injection: true, "
-                       "or no T3 result or background job can come back to a chat")
+                       "or T3 results cannot return to the chat")
 
     from agent.memory_provider import spawn_context_thread
 
@@ -281,8 +281,13 @@ def register(ctx) -> None:
         out = resident.on_pre_llm_call(**kw)
         if out is None:
             return None
-        stop = pause.context(watch.running())
-        return {"context": out["context"] + ("\n" + stop if stop else "")}
+        session = resident._session()
+        key = _bound_session_key() if resident.authorized_chat(session) else ""
+        if pause.paused:
+            extra = pause.context(watch.running(key) if key else ())
+        else:
+            extra = coding_context(watch.active_work(key)) if key else ""
+        return {"context": out["context"] + ("\n" + extra if extra else "")}
 
     ctx.register_hook("pre_llm_call", on_pre_llm_call)
 
@@ -303,20 +308,18 @@ def register(ctx) -> None:
 
     acks = TurnAcks(agent_reacted_since=reactor.reacted_since)
 
-    def chat_status(session_key: str, chat_key: str) -> str:
-        background = []
-        for card_id, title, status in resident.jobs.open_jobs(chat_key, TERMINAL):
-            try:
-                status = resident._refresh(card_id, status)
-            except Exception:
-                pass
-            if status not in TERMINAL:
-                background.append((title, status))
-        return status_text(watch.open_in_chat(session_key), background)
+    def chat_status(session_key: str, chat_key: str, catch_up: bool) -> str:
+        jobs = resident.open_jobs(chat_key)
+        tracked = watch.open_in_chat(session_key) + watch.reports.pending(session_key)
+        active = status_text(tracked, [(job.title, job.status) for job in jobs])
+        if catch_up:
+            recent = watch.reports.recent(session_key) + resident.jobs.recent(chat_key)
+            active = catch_up_text(active if jobs or tracked else "", recent)
+        return ("New work paused.\n" if pause.paused else "") + active
 
-    async def send_status(adapter, chat_id: str, chat_key: str, session_key: str) -> None:
+    async def send_status(adapter, chat_id: str, chat_key: str, session_key: str, catch_up: bool) -> None:
         try:
-            text = await asyncio.to_thread(chat_status, session_key, chat_key)
+            text = await asyncio.to_thread(chat_status, session_key, chat_key, catch_up)
             await adapter.send(chat_id, text)
         except Exception:
             logger.warning("resident: status reply failed", exc_info=True)
@@ -343,10 +346,11 @@ def register(ctx) -> None:
             if command and getattr(ctx, "has_plugin", lambda _: False)("hermes-one-turn"):
                 return {"action": "rewrite", "text": command}
             adapter = resolve_adapter(gateway, src)
-            if is_status(text) and adapter is not None:
+            catch_up = is_catch_up(text)
+            if (is_status(text) or catch_up) and adapter is not None:
                 chat_key = f"{platform}:{chat_id}:{getattr(src, 'thread_id', None) or ''}"
                 session_key = gateway._session_key_for_source(src)
-                asyncio.get_running_loop().create_task(send_status(adapter, chat_id, chat_key, session_key))
+                asyncio.get_running_loop().create_task(send_status(adapter, chat_id, chat_key, session_key, catch_up))
                 return {"action": "skip", "reason": "resident status"}
             acks.start(gateway, adapter, chat_id, getattr(event, "message_id", None))
         except Exception:

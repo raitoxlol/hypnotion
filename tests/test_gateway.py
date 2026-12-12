@@ -13,14 +13,16 @@ OWNER = "+12025550101"
 
 @pytest.fixture
 def gateway(tmp_path, monkeypatch):
-    hooks = {}
+    hooks, env, threads = {}, {}, {}
     cfg = {"assignee": "default", "roster": {OWNER: "owner"}}
     ctx = SimpleNamespace(
         get_config=lambda key, default: cfg.get(key, default),
         register_hook=hooks.__setitem__, register_tool=lambda **kw: None,
         has_plugin=lambda name: False,
     )
-    monkeypatch.setitem(sys.modules, "gateway.session_context", SimpleNamespace(get_session_env=lambda k: ""))
+    monkeypatch.setitem(sys.modules, "gateway.session_context", SimpleNamespace(
+        get_session_env=env.get, bound_session_key=lambda: env.get("HERMES_SESSION_KEY")))
+    monkeypatch.setattr(resident, "_t3_show", lambda path: threads.get)
     monkeypatch.setitem(sys.modules, "plugins.plugin_storage", SimpleNamespace(
         plugin_data_dir=lambda name: tmp_path,
         plugin_db=lambda *args: sqlite3.connect(":memory:", check_same_thread=False)))
@@ -43,7 +45,8 @@ def gateway(tmp_path, monkeypatch):
         event = SimpleNamespace(source=source, text=text, message_id=None)
         return hooks["pre_gateway_dispatch"](gateway=runner, event=event)
 
-    return SimpleNamespace(fire=fire, runner=runner, src=source, replies=replies, pause=tmp_path / "paused")
+    return SimpleNamespace(fire=fire, runner=runner, src=source, replies=replies, pause=tmp_path / "paused",
+                           hooks=hooks, env=env, threads=threads)
 
 
 def test_status_replies_without_a_turn(gateway):
@@ -75,3 +78,33 @@ def test_shortcuts_require_gateway_authorization_and_the_actual_sender(gateway):
 
 def test_bubbles_shortcut_requires_the_companion_plugin(gateway):
     assert gateway.fire("bubbles off") is None
+
+
+def test_catch_up_runs_without_a_model_and_shows_paused_state(gateway):
+    async def run():
+        assert gateway.fire("catch up on the launch") is None
+        gateway.fire("STOP")
+        assert gateway.fire("What did I miss?")["action"] == "skip"
+        _, message = await asyncio.wait_for(gateway.replies.get(), 2)
+        assert message == "New work paused.\nNothing running or new in the last 24 hours."
+        gateway.fire("RESUME")
+        assert gateway.fire("catch up")["action"] == "skip"
+        _, message = await asyncio.wait_for(gateway.replies.get(), 2)
+        assert not message.startswith("New work paused.")
+
+    asyncio.run(run())
+
+
+def test_follow_up_context_remembers_the_correct_coding_thread(gateway):
+    tid = "11111111-2222-3333-4444-555555555555"
+    gateway.env.update(HERMES_SESSION_PLATFORM="photon", HERMES_SESSION_ACTOR_ID=OWNER,
+                       HERMES_SESSION_CHAT_ID=gateway.src.chat_id,
+                       HERMES_SESSION_KEY=gateway.runner._session_key_for_source(gateway.src))
+    gateway.threads[tid] = {"thread": {"activeRunId": "run", "title": "Fix startup crash"}}
+    gateway.hooks["post_tool_call"](tool_name="t3_thread_launch", result={"threadId": tid})
+    context = gateway.hooks["pre_llm_call"]()["context"]
+    assert "Fix startup crash" in context and tid in context
+    gateway.env["HERMES_SESSION_KEY"] += ":another-topic"
+    assert tid not in gateway.hooks["pre_llm_call"]()["context"]
+    gateway.fire("STOP")
+    assert tid not in gateway.hooks["pre_llm_call"]()["context"]

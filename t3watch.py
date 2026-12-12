@@ -20,6 +20,8 @@ import threading
 import time
 from typing import Callable, Optional
 
+from .reports import Reports
+
 T3_OPS = ("t3_thread_launch", "delegate_task", "t3_thread_send", "create_threads")
 _UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 _THREAD_ID = re.compile(r'(?:childThreadId|threadId)\\*"\s*:\s*\\*"((?:[a-z]+:)?' + _UUID + ")")
@@ -33,6 +35,7 @@ FAILED = {"failed", "interrupted", "cancelled", "rolled_back"}
 
 COLUMNS = {
     "claimed_at": "REAL",
+    "needs_input": "INTEGER NOT NULL DEFAULT 0",
     "kind": "TEXT NOT NULL DEFAULT 'work'",
     "parent": "TEXT",
     "rounds": "INTEGER NOT NULL DEFAULT 0",
@@ -150,6 +153,7 @@ class T3Watch:
         self._start_review, self._send = start_review, send
         self._lock = threading.Lock()
         conn.execute(SCHEMA)
+        self.reports = Reports(conn, self._lock, now, deliver)
         have = {row[1] for row in conn.execute("PRAGMA table_info(t3_jobs)")}
         for col, decl in COLUMNS.items():
             if col not in have:
@@ -182,7 +186,7 @@ class T3Watch:
                 "title, created_at, state, kind, parent, rounds) "
                 "VALUES (?, ?, ?, ?, 0, ?, ?, 'watching', ?, ?, ?) "
                 "ON CONFLICT(thread_id) DO UPDATE SET seen_run=excluded.seen_run, started=excluded.started, "
-                "asked=0, title=excluded.title, created_at=excluded.created_at, state='watching', "
+                "asked=0, needs_input=0, title=excluded.title, created_at=excluded.created_at, state='watching', "
                 "rounds=excluded.rounds, pr_url=NULL, work_text=NULL, claimed_at=NULL "
                 "WHERE session_key=excluded.session_key AND kind=excluded.kind AND state!='settling'", row)
             self._conn.commit()
@@ -203,18 +207,23 @@ class T3Watch:
             row = cur.fetchone()
         return dict(zip(names, row)) if row else None
 
-    def running(self) -> list[str]:
+    def running(self, session_key: str) -> list[str]:
         with self._lock:
             return [r[0] for r in self._conn.execute(
-                "SELECT thread_id FROM t3_jobs WHERE state = 'watching' AND started = 1")]
+                "SELECT thread_id FROM t3_jobs WHERE session_key=? AND state='watching' AND started=1",
+                (session_key,))]
 
-    def open_in_chat(self, session_key: str) -> list[tuple[str, str]]:
+    def active_work(self, session_key: str) -> list[tuple[str, str, str]]:
         """Use the full gateway route, including profile, platform and thread."""
         with self._lock:
-            rows = self._conn.execute(
-                "SELECT title, state FROM t3_jobs WHERE kind = 'work' AND session_key = ? "
-                "AND state IN ('watching', 'reviewing', 'settling') ORDER BY created_at", (session_key,))
-            return [(t or "", st) for t, st in rows]
+            return [tuple(row) for row in self._conn.execute(
+                "SELECT thread_id, title, CASE WHEN state='watching' AND (asked OR needs_input) "
+                "THEN 'waiting for you' ELSE state END FROM t3_jobs WHERE kind='work' AND session_key=? "
+                "AND state IN ('watching','reviewing','settling') ORDER BY needs_input DESC, created_at DESC",
+                (session_key,))]
+
+    def open_in_chat(self, session_key: str) -> list[tuple[str, str]]:
+        return [(title, state) for _, title, state in self.active_work(session_key)]
 
     def open_count(self, session_key: str) -> int:
         with self._lock:
@@ -233,7 +242,7 @@ class T3Watch:
                 "WHERE state='settling' AND (claimed_at IS NULL OR claimed_at < ?)",
                 (self._now() - CLAIM_TIMEOUT_S,))
             self._conn.commit()
-        delivered = 0
+        delivered = self.reports.drain()
         for job in self.watching():
             tid = job["thread_id"]
             info = self._show(tid)
@@ -256,14 +265,17 @@ class T3Watch:
     def _expire(self, job: dict, reason: str) -> int:
         if job["kind"] == "review":
             return self._settled(job, {"status": "failed"}, {}, job["title"])
-        self._set(job["thread_id"], state=reason)
+        tid = job["thread_id"]
+        if self._claim(tid, "watching", "settling"):
+            outcome = "lost contact" if reason == "lost" else "no new run detected"
+            self.reports.finish(tid, job["session_key"], job["title"], outcome)
         return 0
 
     def _running(self, job: dict, th: dict, info: dict, title: str) -> None:
         tid = job["thread_id"]
-        if not job["started"]:
-            self._set(tid, started=1)
-        pending = th.get("pendingRequestCount")
+        pending = bool(th.get("pendingRequestCount"))
+        if not job["started"] or title != job["title"] or pending != job["needs_input"]:
+            self._set(tid, started=1, title=title, needs_input=int(pending))
         if pending and not job["asked"] and job["kind"] == "work":
             if self._deliver(job["session_key"], ASK_NOTE.format(title=title, text=last_assistant_text(info))):
                 self._set(tid, asked=1)
@@ -289,13 +301,14 @@ class T3Watch:
                                      str(th.get("providerInstanceId") or ""), title)
             if rid:
                 if self._watch(rid, job["session_key"], kind="review", parent=tid, new_thread=True):
-                    self._set(tid, state="reviewing", pr_url=pr, work_text=text)
+                    self._set(tid, state="reviewing", title=title, pr_url=pr, work_text=text)
                     return 0
             note = UNREVIEWED_NOTE.format(status="could not start", title=title, pr=pr, work=text)
-            return self._finish(tid, job["session_key"], note)
+            return self.reports.finish(tid, job["session_key"], title, "unreviewed", note, pr)
         if pr and pr not in text:
             text += f"\nPR: {pr}"
-        return self._finish(tid, job["session_key"], DONE_NOTE.format(status=status, title=title, text=text))
+        note = DONE_NOTE.format(status=status, title=title, text=text)
+        return self.reports.finish(tid, job["session_key"], title, status, note, pr)
 
     def _review_done(self, review: dict, status: str, text: str) -> int:
         rid = review["thread_id"]
@@ -308,7 +321,7 @@ class T3Watch:
             if status not in FAILED:
                 status = "missing verdict"
             note = UNREVIEWED_NOTE.format(status=status, title=title, pr=pr, work=work["work_text"] or "")
-            return self._finish(wid, work["session_key"], note, also=rid)
+            return self.reports.finish(wid, work["session_key"], title, "unreviewed", note, pr, rid)
         call, detail = verdict(text)
         if call == "fix" and work["rounds"] < MAX_FIX_ROUNDS and self._send is not None and not self._paused():
             if self._send(wid, FIX_PROMPT.format(pr=pr, review=detail or text)):
@@ -322,20 +335,8 @@ class T3Watch:
             note = SHIP_NOTE.format(title=title, pr=pr, work=work["work_text"] or "", review=detail or "looks good")
         else:
             note = STUCK_NOTE.format(rounds=work["rounds"], title=title, pr=pr, review=detail or text)
-        return self._finish(wid, work["session_key"], note, also=rid)
-
-    def _finish(self, tid: str, session_key: str, note: str, also: Optional[str] = None) -> int:
-        """Deliver once. On failure the job goes back to its prior state and is retried next poll."""
-        if self._deliver(session_key, note):
-            self._set(tid, state="delivered")
-            if also:
-                self._set(also, state="delivered")
-            return 1
-        prior = "reviewing" if also else "watching"
-        self._set(tid, state=prior)
-        if also:
-            self._set(also, state="watching")
-        return 0
+        outcome = "review passed" if call == "ship" else "changes requested"
+        return self.reports.finish(wid, work["session_key"], title, outcome, note, pr, rid)
 
     def _claim(self, tid: str, from_state: str, to_state: str) -> bool:
         with self._lock:

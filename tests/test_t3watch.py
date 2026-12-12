@@ -320,3 +320,122 @@ def test_failed_or_missing_review_gets_reported_with_pr_link():
         assert not f.fixes and len(f.sent) == 1
         assert "unreviewed" in f.sent[0][1] and "pull/7" in f.sent[0][1]
         assert w.open_in_chat("room") == []
+
+
+def test_saved_result_survives_restart_and_missing_thread(tmp_path):
+    f = Fake()
+    db = tmp_path / "jobs.db"
+    with sqlite3.connect(db) as conn:
+        w = t3watch.T3Watch(conn, f.show, f.deliver, now=lambda: f.t)
+        f.thread(latest="r1", status="completed", text="original answer")
+        w.track("delegate_task", {}, {"threadId": TID}, "room")
+        f.ok = False
+        assert w.poll_once() == 0
+        assert not w.watching() and not w.reports.recent("room")
+        assert w.reports.pending("room") == [("Add --version", "completed · delivery pending")]
+        assert w.reports.pending("another room") == []
+    conn.close()
+
+    f.threads.clear()
+    f.ok = True
+    with sqlite3.connect(db) as conn:
+        again = t3watch.T3Watch(conn, f.show, f.deliver, now=lambda: f.t)
+        assert again.poll_once() == 1 and again.poll_once() == 0
+        assert len(f.sent) == 2 and f.sent[0] == f.sent[1] and "original answer" in f.sent[1][1]
+        assert not again.reports.pending("room") and not again.reports.recent("other")
+        assert again.reports.recent("room")[0].status == "completed"
+        assert conn.execute("SELECT note FROM t3_reports").fetchone() == (None,)
+        f.t += 86401
+        assert not again.reports.recent("room")
+        again.poll_once()
+        assert conn.execute("SELECT COUNT(*) FROM t3_reports").fetchone() == (0,)
+
+
+def test_unavailable_review_is_not_relaunched_on_delivery_retry():
+    f = Shipping()
+
+    def unavailable(*args):
+        f.reviews.append(args)
+        return None
+
+    f.start_review = unavailable
+    w = shipping_watch(f)
+    f.work(latest="r1")
+    w.track("delegate_task", {}, {"threadId": TID}, "room")
+    f.ok = False
+    assert w.poll_once() == 0
+    f.ok = True
+    assert w.poll_once() == 1
+    assert len(f.reviews) == 1 and f.sent[0] == f.sent[1]
+    recent = w.reports.recent("room")
+    assert len(recent) == 1 and recent[0].status == "unreviewed" and recent[0].link.endswith("/pull/7")
+
+
+def test_fresh_run_does_not_overwrite_pending_result():
+    f = Fake()
+    w = make(f)
+    f.thread(latest="r1", status="completed", text="first result")
+    w.track("delegate_task", {}, {"threadId": TID}, "room")
+    f.ok = False
+    w.poll_once()
+    f.thread(active="r2")
+    assert w.track("t3_thread_send", {}, {"threadId": TID}, "room") == [TID]
+    f.thread(latest="r2", status="completed", text="second result")
+    f.ok = True
+    assert w.poll_once() == 2
+    assert "first result" in f.sent[-2][1] and "second result" in f.sent[-1][1]
+
+
+def test_only_one_poller_can_deliver_even_if_a_retry_overlaps(tmp_path):
+    f = Fake()
+    db = tmp_path / "jobs.db"
+    other = t3watch.T3Watch(sqlite3.connect(db), f.show, f.deliver, now=lambda: f.t)
+    overlaps = []
+
+    def deliver(key, note):
+        overlaps.append(other.poll_once())
+        return f.deliver(key, note)
+
+    w = t3watch.T3Watch(sqlite3.connect(db), f.show, deliver, now=lambda: f.t)
+    f.thread(latest="r1", status="completed", text="finished")
+    w.track("delegate_task", {}, {"threadId": TID}, "room")
+    assert w.poll_once() == 1
+    assert overlaps == [0] and len(f.sent) == 1
+
+
+def test_decision_and_pause_context_stay_in_their_session():
+    f = Fake()
+    w = make(f)
+    f.thread(active="r1", pending=1)
+    w.track("delegate_task", {}, {"threadId": TID}, "room")
+    w.poll_once()
+    assert w.open_in_chat("room") == [("Add --version", "waiting for you")]
+    assert w.running("room") == [TID] and w.running("other") == []
+    f.thread(active="r1", pending=0)
+    w.poll_once()
+    assert w.open_in_chat("room") == [("Add --version", "watching")]
+
+
+def test_watch_timeout_is_visible_in_catch_up_without_a_ping():
+    f = Fake()
+    w = make(f)
+    f.thread(active="r1")
+    w.track("delegate_task", {}, {"threadId": TID}, "room")
+    f.threads.clear()
+    f.t += t3watch.GIVE_UP_S + 1
+    assert w.poll_once() == 0 and not f.sent
+    assert w.reports.recent("room")[0].status == "lost contact"
+
+
+def test_status_shows_pending_decision_even_before_the_question_reaches_hermes():
+    f = Fake()
+    w = make(f)
+    f.thread(active="r1", pending=1)
+    f.ok = False
+    w.track("delegate_task", {}, {"threadId": TID}, "room")
+    w.poll_once()
+    assert w.open_in_chat("room") == [("Add --version", "waiting for you")]
+    f.ok = True
+    w.poll_once()
+    w.poll_once()
+    assert len(f.sent) == 2

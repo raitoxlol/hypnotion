@@ -4,6 +4,8 @@ from __future__ import annotations
 import sqlite3
 import time
 
+from .reports import DAY, Outcome
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
     card_id    TEXT PRIMARY KEY,
@@ -19,7 +21,12 @@ class JobStore:
     def __init__(self, conn: sqlite3.Connection):
         self._conn = conn
         self._conn.execute(SCHEMA)
-        self._conn.commit()
+        # Existing installs have job history without completion times. Leave those
+        # entries undated rather than presenting old jobs as today's work.
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if "completed_at" not in {row[1] for row in conn.execute("PRAGMA table_info(jobs)")}:
+                conn.execute("ALTER TABLE jobs ADD COLUMN completed_at REAL")
 
     def add(self, card_id: str, chat_key: str, title: str) -> None:
         self._conn.execute(
@@ -32,9 +39,15 @@ class JobStore:
             "SELECT 1 FROM jobs WHERE card_id = ? AND chat_key = ?", (card_id, chat_key)
         ).fetchone() is not None
 
-    def set_status(self, card_id: str, status: str) -> None:
-        self._conn.execute("UPDATE jobs SET status = ? WHERE card_id = ?", (status, card_id))
+    def set_status(self, card_id: str, status: str, completed_at=None) -> None:
+        self._conn.execute("UPDATE jobs SET status=?, completed_at=? WHERE card_id=?",
+                           (status, completed_at, card_id))
         self._conn.commit()
+
+    def recent(self, chat_key: str) -> list[Outcome]:
+        return [Outcome(*row) for row in self._conn.execute(
+            "SELECT completed_at, title, status FROM jobs WHERE chat_key=? AND completed_at>=? "
+            "ORDER BY completed_at DESC, created_at DESC LIMIT 5", (chat_key, time.time() - DAY))]
 
     def open_jobs(self, chat_key: str, terminal: set[str], limit: int = 5) -> list[tuple[str, str, str]]:
         marks = ",".join("?" * len(terminal))

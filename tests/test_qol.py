@@ -106,3 +106,12 @@ def test_reactor_remembers_its_own_tapbacks():
     assert not r.reacted_since(CHAT, 0)
     r._reacted[CHAT] = time.time()
     assert r.reacted_since(CHAT, time.time() - 5)
+
+
+def test_catch_up_combines_sources_newest_first_and_caps_history():
+    recent = [qol.Outcome(t, f"Job {t}", "done") for t in (2, 5, 1, 3, 4)]
+    recent.append(qol.Outcome(6, "Fix CI", "review passed", "https://github.com/o/r/pull/7"))
+    lines = qol.catch_up_text("• Release: waiting for you", recent).splitlines()
+    assert lines[:4] == ["• Release: waiting for you", "", "Last 24 hours",
+                         "• Fix CI: review passed https://github.com/o/r/pull/7"]
+    assert lines[4:] == [f"• Job {t}: done" for t in (5, 4, 3, 2)]

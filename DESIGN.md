@@ -27,7 +27,11 @@ Use a trusted profile with in-process plugins. Separate plugin hosts lack the li
 
 Configure T3 tools in Hermes and sign the gateway’s local `t3` CLI into the same environment. Resident observes launch, delegate, create and send calls, including Executor’s T3 app. It does not start a coding worker on installation.
 
-One gateway poller per profile checks open threads roughly every 15 seconds. A pending question is relayed once until it clears. Failed deliveries retry. A five-minute timeout lets another poll recover an interrupted completion. A crash between an external action and a database commit can repeat that action. Watches expire after 15 minutes without a run or 24 hours of missing thread data.
+One gateway poller per profile checks open threads roughly every 15 seconds. An open question is visible in `status` even while its delivery is pending. Resident retries the question until Hermes accepts it or the question clears. On a roster member’s next turn, up to five active work threads from this session appear in the model context. Private thread IDs stay out of the shortcut replies.
+
+When work ends, one SQLite transaction closes the watch and saves a report. If Hermes is unavailable, the next poll retries that saved report before inspecting live threads. A retry never needs to reread the thread or launch another review. Each attempt holds a five-minute claim so other pollers can recover from a crash. A crash after acceptance but before recording it can still cause a duplicate. Acceptance means Hermes queued a turn. Photon delivery and read receipts are separate.
+
+Resident clears the queued text on acceptance. Pending reports persist across restarts until accepted. The poller removes accepted report summaries older than 24 hours. It records expired watches quietly after 15 minutes without a run or 24 hours without thread data. Text `catch up` for recent outcomes across T3 and Kanban, newest first. Kanban uses the board’s completion time when available and otherwise the time Resident observed completion. Existing undated history is excluded. The recap displays titles, states and PR links only.
 
 With review enabled, a linked PR starts a reviewer in the same T3 project. Claude workers use Codex with `gpt-6.2-sol`. Other workers use `claudeAgent` with `claude-opus-5-5`. You need access to those providers for that path. A final `VERDICT: fix: …` can send changes back to the original worker for up to two rounds. A final `VERDICT: ship` prompts the chat agent to ask the owner. An unavailable or interrupted review is reported as unreviewed. Check the PR and its CI before approving.
 
@@ -60,7 +64,7 @@ python3 PROFILE/plugins/resident/intake.py vercel
 - CI and issues use authenticated `gh`. With empty `repos`, both stay idle unless `discover_repos: true` enables discovery of recently pushed repositories. CI looks at ten recent runs on `main`. Issues checks ten open issues with the chosen label.
 - Vercel checks up to 40 recent production deployments across the active team, independently of `repos`. It uses the local Vercel CLI login. `executor_fallback: true` also permits the profile’s Executor login to query the Vercel integration if the first request fails.
 - The first two distinct failing SHAs or deployment IDs per workflow or project produce alerts. A third produces one `FROZEN` alert. A successful run or ready deployment clears that record. These are observed failures, not proof that somebody attempted a fix. Labeled issues are reported once while they remain in the open result set.
-- An owner’s `STOP` suppresses intake and new automatic work. It tells the chat agent to interrupt running T3 work. It cannot guarantee cancellation, undo a push or stop a Kanban worker already in flight.
+- An owner’s `STOP` suppresses intake and new automatic work. It tells the chat agent to interrupt running T3 work in the current session. It cannot guarantee cancellation, undo a push or stop a Kanban worker already in flight.
 
 ## Troubleshooting
 

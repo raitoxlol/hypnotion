@@ -117,3 +117,27 @@ def test_platform_and_actor_cannot_borrow_an_owner_identity():
         w.env["HERMES_SESSION_USER_ID"] = OWNER
         assert "error" in json.loads(w.r.background({"goal": "x"}))
         assert not w.calls
+
+
+def test_finished_jobs_do_not_hide_the_older_running_job():
+    w = World()
+    for i in range(6):
+        job_id = json.loads(w.r.background({"goal": f"Job {i}"}))["job"]
+        if i:
+            w.statuses[job_id] = "done"
+    chat = w.r._chat_key(w.r._session())
+    assert [job.title for job in w.r.open_jobs(chat)] == ["Job 0"]
+    assert len(w.r.jobs.recent(chat)) == 5 and not w.r.jobs.recent("other")
+    w.env["HERMES_SESSION_ACTOR_ID"] = "stranger"
+    assert "Job 0" not in w.r.on_pre_llm_call()["context"]
+
+
+def test_existing_job_db_upgrades_without_making_old_work_recent():
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE jobs(card_id TEXT PRIMARY KEY,chat_key TEXT,title TEXT,status TEXT,created_at REAL)")
+    db.execute("INSERT INTO jobs VALUES ('card','chat','Past work','done',1)")
+    db.commit()
+    jobs = store.JobStore(db)
+    assert jobs.belongs_to("card", "chat") and not jobs.recent("chat")
+    jobs.set_status("card", "done", 10)
+    assert not jobs.recent("chat")
