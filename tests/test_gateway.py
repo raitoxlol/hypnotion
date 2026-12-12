@@ -13,14 +13,19 @@ OWNER = "+12025550101"
 
 
 @pytest.fixture
-def gateway(tmp_path, monkeypatch):
-    hooks, env, threads, tools = {}, {}, {}, {}
+def gateway(tmp_path, monkeypatch, request):
+    hooks, env, threads, tools, pollers = {}, {}, {}, {}, []
     cfg = {"assignee": "default", "roster": {OWNER: "owner", "+12025550102": "member"},
            "code_projects": {"team/web": {"project": "web-id", "base": "main"}}}
+    if getattr(request, "param", None) == "alerts":
+        cfg["t3_activity_db"] = str(tmp_path / "t3.sqlite")
+        monkeypatch.setitem(sys.modules, "hermes_cli.config", SimpleNamespace(
+            load_config_readonly=lambda: {"timezone": "Asia/Tokyo"}))
+        monkeypatch.setitem(sys.modules, "hermes_constants", SimpleNamespace(get_hermes_home=lambda: tmp_path))
     ctx = SimpleNamespace(
         get_config=lambda key, default: cfg.get(key, default),
         register_hook=hooks.__setitem__, register_tool=lambda **kw: tools.update({kw["name"]: kw["handler"]}),
-        has_plugin=lambda name: False,
+        has_plugin=lambda name: False, _gateway_injection_allowed=lambda: True,
     )
     monkeypatch.setitem(sys.modules, "gateway.session_context", SimpleNamespace(
         get_session_env=env.get, bound_session_key=lambda: env.get("HERMES_SESSION_KEY")))
@@ -29,7 +34,7 @@ def gateway(tmp_path, monkeypatch):
         plugin_data_dir=lambda name: tmp_path,
         plugin_db=lambda *args: sqlite3.connect(":memory:", check_same_thread=False)))
     monkeypatch.setitem(sys.modules, "agent.memory_provider", SimpleNamespace(spawn_context_thread=None))
-    monkeypatch.setattr(resident, "_start_poller", lambda *args: None)
+    monkeypatch.setattr(resident, "_start_poller", lambda watch, path: pollers.append(watch))
     resident.register(ctx)
     source = SimpleNamespace(platform="photon", user_id=OWNER, chat_id="any;-;" + OWNER)
     replies = asyncio.Queue()
@@ -48,7 +53,61 @@ def gateway(tmp_path, monkeypatch):
         return hooks["pre_gateway_dispatch"](gateway=runner, event=event)
 
     return SimpleNamespace(fire=fire, runner=runner, src=source, replies=replies, pause=tmp_path / "paused",
-                           hooks=hooks, env=env, threads=threads, tools=tools)
+                           hooks=hooks, env=env, threads=threads, tools=tools, watch=pollers[0])
+
+
+def test_external_work_is_opt_in(gateway):
+    assert gateway.watch.attention is None
+    assert gateway.fire("what needs me?") is None
+
+
+@pytest.mark.parametrize("gateway", ["alerts"], indirect=True)
+def test_private_attention_commands_and_follow_up(gateway):
+    async def scenario():
+        watch = gateway.watch
+        alerts = watch.attention
+        now = [10000]
+        rows, sent, excluded = [], [], []
+        alerts.send = lambda text: sent.append(text) or True
+        alerts.clock = lambda: now[0]
+        alerts.read = lambda path, at, exclude: excluded.append(exclude) or rows
+        watch.poll_attention()
+        tid = "11111111-2222-3333-4444-555555555555"
+        rows.append(resident.attention.Signal(tid, "q1", tid, "question", "Checkout", now[0]))
+        now[0] += 15
+        watch.poll_attention()
+        assert len(sent) == 1 and "Checkout" in sent[0]
+        src = gateway.src
+        src.chat_type = "group"
+        assert gateway.fire("mute T3") is None
+        src.chat_type = "dm"
+        src.user_id = "+12025550102"
+        assert gateway.fire("what needs me?") is None
+        src.user_id = OWNER
+
+        async def ask(question):
+            assert gateway.fire(question)["action"] == "skip"
+            chat, text = await asyncio.wait_for(gateway.replies.get(), 2)
+            assert chat == src.chat_id and tid not in text
+            return text
+
+        for words in ("What needs me?", "what’s running?", "What did I miss?", "T3 status"):
+            assert "Checkout" in await ask(words)
+        gateway.env.update(HERMES_SESSION_ACTOR_ID=OWNER, HERMES_SESSION_PLATFORM="photon",
+                           HERMES_SESSION_CHAT_TYPE="dm", HERMES_SESSION_CHAT_ID=src.chat_id,
+                           HERMES_SESSION_KEY=gateway.runner._session_key_for_source(src))
+        assert tid in gateway.hooks["pre_llm_call"](user_message="what happened?")["context"]
+        gateway.env["HERMES_SESSION_CHAT_TYPE"] = "group"
+        assert tid not in gateway.hooks["pre_llm_call"](user_message="what happened?")["context"]
+        assert "quiet" in await ask("mute t3")
+        assert "muted" in await ask("t3 status")
+        assert "again" in await ask("unmute T3")
+        gateway.threads[tid] = {"thread": {"activeRunId": "test"}}
+        watch.track("t3_thread_launch", {}, {"threadId": tid}, "source-chat")
+        watch.poll_attention()
+        assert tid in excluded[-1]
+
+    asyncio.run(scenario())
 
 
 def test_status_replies_without_a_turn(gateway):

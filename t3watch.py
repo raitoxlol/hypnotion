@@ -163,6 +163,7 @@ class T3Watch:
         self._conn, self._show, self._deliver, self._now = conn, show, deliver, now
         self._paused = paused
         self.engineering = None
+        self.attention = None
         self._start_review, self._send = start_review, send
         self._lock = threading.Lock()
         conn.execute(SCHEMA)
@@ -211,6 +212,15 @@ class T3Watch:
             return cur.rowcount == 1
 
     # ---------- on the poller thread ----------
+
+    def poll_attention(self):
+        # Do not re-report a run which already returns to its originating Hermes conversation.
+        if self.attention is None:
+            return
+        with self._lock:
+            managed = {row[0] for row in self._conn.execute(
+                "SELECT thread_id FROM t3_jobs WHERE state!='finished' AND thread_id NOT LIKE 'kanban:%'")}
+        self.attention.poll(managed, self._paused)
 
     def watching(self) -> list[dict]:
         with self._lock:

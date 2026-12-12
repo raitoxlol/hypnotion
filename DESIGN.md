@@ -100,6 +100,25 @@ Resident clears the queued text on acceptance. Pending reports persist across re
 
 With review enabled, an externally launched T3 job with a linked PR starts a reviewer in the same T3 project. Claude workers use Codex with `gpt-6.2-sol`. Other workers use `claudeAgent` with `claude-opus-5-5`. You need access to those providers for that path. A final `VERDICT: fix: …` can send changes back to the original worker for up to two rounds. A final `VERDICT: ship` prompts the chat agent to ask the owner. An unavailable or interrupted review is reported as unreviewed. Check the PR and its CI before approving.
 
+### Direct T3 alerts
+
+You can follow work you start in the T3 web or mobile app, including projects outside your coding queue. This is off by default. For a local T3 v2 installation, put these settings under `plugins.entries.resident.settings` in the Hermes profile that handles your iMessages.
+
+```yaml
+t3_activity_db: ~/.t3/userdata/statev2.sqlite
+t3_quiet_hours: "22:00-06:00"
+```
+
+Use one owner in the roster. Enable Photon and gateway injection. The owner's phone number must match the Photon home channel and appear explicitly in the Photon sender allowlist. Quiet hours use the profile's timezone. Omit the hours for round-the-clock updates. Remove `t3_activity_db` and reload to disable this integration.
+
+Resident's existing gateway poller reads the T3 database in read-only mode roughly every 15 seconds. It looks at project and thread names, run times, request types and GitHub PR metadata. It skips transcripts, child agents, archived, settled and snoozed work, and jobs Resident is already reporting. A T3 schema change can interrupt these alerts. The original coding queue continues independently.
+
+The first scan stays quiet. A question or approval can alert on the next scan. Failed runs, conflicts and failing checks get a short delay for retries. Unread completions qualify after at least two minutes of work. Routine updates wait 75 seconds and are spaced at least three minutes apart. Resident groups simultaneous changes, favors PR outcomes over duplicate run completions and drops superseded events, including overnight. A completed run says nothing about deployment.
+
+Updates use the same outbound path as `hermes send`, without a model turn. They go to the owner's Photon DM only. No alert can approve a request or start a review. `attention.db` under the profile's Resident data directory holds current display labels, thread and event IDs, PR links, retry state and the mute preference. Delivery is retried after a rejected send. A crash between sending and recording a receipt can cause a duplicate.
+
+In the owner's direct chat, “what needs me?” lists blockers, “T3 status” shows work in progress and recent outcomes, and “what did I miss?” includes those outcomes alongside Resident jobs. “Mute T3” keeps these lookups available. “Unmute T3” resumes new alerts. The existing `STOP` control also pauses direct alerts.
+
 ## Optional settings
 
 Add these keys under `plugins.entries.resident.settings` as needed. All are optional.

@@ -36,6 +36,14 @@ config_schema:
     type: str
     default: ""
     description: "Optional T3 CLI path. Defaults to t3 on PATH, then ~/.local/bin/t3."
+  t3_activity_db:
+    type: str
+    default: ""
+    description: "Opt in to owner-only Photon updates about direct T3 work. Absolute path to the local T3 v2 state database. Empty disables it."
+  t3_quiet_hours:
+    type: str
+    default: ""
+    description: "Hold T3 activity alerts during this interval in the Hermes profile timezone, e.g. 22:00-06:00."
   review:
     type: bool
     default: false

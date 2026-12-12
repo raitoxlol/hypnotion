@@ -11,8 +11,9 @@ import shutil
 import subprocess
 import sys
 import threading
+from pathlib import Path
 
-from . import hermes_jobs
+from . import attention, hermes_jobs
 from .core import build_roster, coding_context, find_member
 from .engineering import BATCH_SCHEMA, CODE_SCHEMA, Engineering, projects_from
 from .resident import BACKGROUND_SCHEMA, STEER_SCHEMA, Resident, parse_tool_result
@@ -215,12 +216,21 @@ def _start_poller(watch: T3Watch, lock_path) -> None:
     stop = threading.Event()
 
     def loop() -> None:
+        activity_error = False
         while not stop.wait(POLL_S):
             if not _is_gateway():
                 lock.release()  # a lock taken by an older build here would starve the gateway
                 continue
             if not lock.held():
                 continue
+            if getattr(watch, "attention", None) is not None:
+                try:
+                    watch.poll_attention()
+                    activity_error = False
+                except Exception as exc:
+                    if not activity_error:
+                        logger.warning("resident: T3 activity check failed (%s)", type(exc).__name__)
+                    activity_error = True
             try:
                 watch.poll_once()
             except Exception:
@@ -290,6 +300,23 @@ def register(ctx) -> None:
 
     watch.engineering = Engineering(watch, projects, ctx.get_config("code_slots", default=2), t3_bin, can_code)
 
+    activity_db = ctx.get_config("t3_activity_db", default="")
+    if activity_db:
+        try:
+            from hermes_cli.config import load_config_readonly
+            from hermes_constants import get_hermes_home
+            owners = [member.handle for member in roster.values() if member.role == "owner"]
+            path = Path(activity_db).expanduser()
+            if not (path.is_absolute() and len(owners) == 1 and "photon" in platforms and callable(allowed) and allowed()):
+                raise ValueError("T3 alerts require an absolute path, one Photon owner and gateway consent")
+            quiet = attention.quiet_hours(ctx.get_config("t3_quiet_hours", default=""),
+                                          load_config_readonly().get("timezone") or "")
+            watch.attention = attention.Attention(
+                plugin_db("resident", "attention.db"), path, owners[0],
+                attention.sender(get_hermes_home(), owners[0], allowed), quiet=quiet)
+        except Exception as exc:
+            logger.warning("resident: direct T3 alerts unavailable (%s)", type(exc).__name__)
+
     def submit(args, enqueue):
         session = resident._session()
         key = _bound_session_key() if resident.authorized_chat(session) else ""
@@ -318,6 +345,9 @@ def register(ctx) -> None:
             extra = pause.context(watch.running(key) if key else ())
         else:
             extra = coding_context(watch.active_work(key)) if key else ""
+            if key and watch.attention and watch.attention.direct(
+                    session["platform"], session["actor_id"], session["chat_id"], session["chat_type"]):
+                extra += watch.attention.context(kw.get("user_message"))
             if key and projects and can_code(session["actor_id"], session["platform"]):
                 names = ", ".join(f"{name} ({p.get('runner', 't3')}, {'PR allowed' if p['allow_pr'] else 'local only'})"
                                   for name, p in projects.items())
@@ -349,23 +379,31 @@ def register(ctx) -> None:
 
     acks = TurnAcks(agent_reacted_since=reactor.reacted_since)
 
-    def chat_status(session_key: str, chat_key: str, command: str) -> str:
+    def chat_status(session_key: str, chat_key: str, command: str, direct: bool) -> str:
         if command == "proof":
             return watch.reports.proof(session_key)
         if command == "batch":
             latest = watch.reports.batch(session_key) or "No active or recent batches in this chat."
             return ("New work paused.\n" if pause.paused else "") + latest
+        if direct and command in {"t3", "attention", "mute t3", "unmute t3"}:
+            managed = watch.open_in_chat(session_key) if command == "attention" else ()
+            return watch.attention.reply(command, pause.paused, managed)
         jobs = resident.open_jobs(chat_key)
         tracked = watch.open_in_chat(session_key) + watch.reports.pending(session_key)
         active = status_text(tracked, [(job.title, job.status) for job in jobs])
+        recent = []
         if command == "catch up":
             recent = watch.reports.recent(session_key) + resident.jobs.recent(chat_key)
             active = catch_up_text(active if jobs or tracked else "", recent)
+        if direct:
+            updates = watch.attention.reply(command, pause.paused)
+            if updates:
+                active = (active + "\n" if jobs or tracked or recent else "") + updates
         return ("New work paused.\n" if pause.paused else "") + active
 
-    async def send_status(adapter, chat_id: str, chat_key: str, session_key: str, command: str) -> None:
+    async def send_status(adapter, chat_id: str, chat_key: str, session_key: str, command: str, direct: bool) -> None:
         try:
-            text = await asyncio.to_thread(chat_status, session_key, chat_key, command)
+            text = await asyncio.to_thread(chat_status, session_key, chat_key, command, direct)
             await adapter.send(chat_id, text)
         except Exception:
             logger.warning("resident: status reply failed", exc_info=True)
@@ -392,7 +430,9 @@ def register(ctx) -> None:
             if command and getattr(ctx, "has_plugin", lambda _: False)("hermes-one-turn"):
                 return {"action": "rewrite", "text": command}
             adapter = resolve_adapter(gateway, src)
-            shortcut = None
+            direct = bool(watch.attention and watch.attention.direct(
+                platform, sender, chat_id, getattr(src, "chat_type", None)))
+            shortcut = attention.command(text) if direct else None
             if is_status(text):
                 shortcut = "status"
             elif projects and is_batch(text) and watch.reports.has_batch(gateway._session_key_for_source(src)):
@@ -404,7 +444,7 @@ def register(ctx) -> None:
             if shortcut and adapter is not None:
                 chat_key = f"{platform}:{chat_id}:{getattr(src, 'thread_id', None) or ''}"
                 session_key = gateway._session_key_for_source(src)
-                asyncio.get_running_loop().create_task(send_status(adapter, chat_id, chat_key, session_key, shortcut))
+                asyncio.get_running_loop().create_task(send_status(adapter, chat_id, chat_key, session_key, shortcut, direct))
                 return {"action": "skip", "reason": "resident status"}
             acks.start(gateway, adapter, chat_id, getattr(event, "message_id", None))
         except Exception:
