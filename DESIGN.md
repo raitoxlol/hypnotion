@@ -121,7 +121,7 @@ In the owner's direct chat, “what needs me?” lists blockers, “T3 status”
 
 Text “only tell me when T3 needs me” to get questions, approvals, failures, review problems and conflicts. Completions and routine PR changes stay available on demand. “Tell me when T3 finishes too” restores the usual mix. This choice survives restarts. Switching preferences neither unmutes alerts nor replays a backlog.
 
-Ask “what did it do?” after a completion. For up to an hour, Resident can give Hermes the IDs of the runs named in the last accepted text. A later question on the same thread preserves that result until its original expiry. The next scan drops references when the thread leaves the visible set. An unrelated alert replaces them. The poller stores no answer text. On a related owner follow-up, Hermes can look up the final answer by run ID using the local T3 CLI. If a newer run is underway, its progress is separate from the earlier result. This requires the CLI to point at the same T3 environment and the result to be available there.
+Ask “what did it do?” after a completion. For up to an hour, Resident can give Hermes a reference to the last reported result for each thread named in the latest text. Questions and PR updates on the same thread preserve that result until its original expiry. The next scan drops references when the thread leaves the visible set. An unrelated alert replaces them. The poller stores no answer text. On a related owner follow-up, Hermes can look up the final answer by run ID using the local T3 CLI. If a newer run is underway, its progress is separate from the earlier result. This requires the CLI to point at the same T3 environment and the result to be available there.
 
 ## Optional settings
 

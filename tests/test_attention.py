@@ -110,6 +110,38 @@ def test_resolved_question_in_same_thread_keeps_the_result_but_never_extends_its
     assert not feed.feed.context("what did it do?")
 
 
+def test_same_thread_pr_receipt_names_the_pr_and_preserves_only_the_last_reported_result(feed):
+    original = f"run:thread:{TID}:ordinal:12"
+    feed.poll()
+    feed.set("done", original)
+    feed.poll()
+    assert feed.poll(80)
+    feed.set("question", "q")
+    assert feed.poll(45)
+    active = feed.set("running", "next")
+    url = "https://github.com/team/site/pull/34"
+    pr = Signal(url, "opened", TID, "opened", "untrusted", feed.now, link=url)
+    feed.events.append(pr)
+    feed.poll()
+    assert feed.poll(180)
+    context = feed.feed.context("What did it do?")
+    assert original in context and "PR #34" in context
+    assert "untrusted" not in context and "question" not in context
+    assert original not in feed.feed.context("Which PR?")
+    feed.events = [active, replace(pr, version="green", kind="green")]
+    feed.poll()
+    assert feed.poll(180)
+    assert original in feed.feed.context("What happened?")
+    assert feed.db.execute("SELECT count(*) FROM attention_receipt").fetchone() == (2,)
+    feed.poll(200)
+    newer = f"run:thread:{TID}:ordinal:14"
+    feed.set("done", newer)
+    feed.poll()
+    assert feed.poll(80)
+    context = feed.feed.context("What did it do?")
+    assert newer in context and original not in context and "PR #34" not in context
+
+
 @pytest.mark.parametrize("outcome", ["done", "failed"])
 def test_final_result_just_before_the_last_scan_can_follow_a_question_directly(feed, outcome):
     feed.poll()

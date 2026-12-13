@@ -16,9 +16,12 @@ CHAT = "any;-;+15550100001"
 class Adapter:
     def __init__(self):
         self.reactions = []
+        self.finished = asyncio.Event()
 
     async def add_reaction(self, chat_id, emoji, message_id=None):
         self.reactions.append((chat_id, emoji, message_id))
+        if emoji == qol.DONE:
+            self.finished.set()
         return {"success": True}
 
 
@@ -61,7 +64,7 @@ def test_one_watcher_per_chat():
     async def go():
         first = acks.start(object(), adapter, CHAT, "m1")
         second = acks.start(object(), adapter, CHAT, "m2")
-        await asyncio.sleep(0.4)
+        await asyncio.wait_for(adapter.finished.wait(), timeout=5)
         return first, second
     assert asyncio.run(go()) == (True, False)
     assert [m for _, _, m in adapter.reactions] == ["m1", "m1"]
