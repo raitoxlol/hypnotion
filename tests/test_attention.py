@@ -69,6 +69,115 @@ def test_silent_first_snapshot_and_restart_do_not_replay_old_work(feed):
     assert feed.feed.context("T3 please") and "Login" not in feed.feed.context("T3 please")
 
 
+def test_follow_up_refers_to_the_completed_run_after_a_new_run_starts(feed):
+    run = f"run:thread:{TID}:ordinal:12"
+    feed.poll()
+    feed.set("done", run, "Previous title")
+    assert not feed.poll() and feed.poll(80)
+    feed.set("running", f"run:thread:{TID}:ordinal:13", "New title")
+    assert not feed.poll()
+    feed.db.close()
+    feed.load()
+    for text in ("what did it do?", "What’d it change?", "did it ship?", "How did it go?"):
+        context = feed.feed.context(text)
+        assert run in context and "superseded" in context and "runId" in context
+        assert "ordinal:13" not in context and "title" not in context
+    assert "running" in feed.feed.reply("t3") and "finished" not in feed.feed.reply("t3")
+    assert feed.feed.context("fix it") == feed.feed.context("what's for dinner?") == ""
+    assert not feed.poll(3600) and not feed.feed.context("what did it do?")
+    assert not feed.db.execute("SELECT 1 FROM attention_receipt").fetchall()
+
+
+def test_resolved_question_in_same_thread_keeps_the_result_but_never_extends_its_life(feed):
+    run = f"run:thread:{TID}:ordinal:12"
+    feed.poll()
+    feed.set("done", run)
+    feed.poll()
+    assert feed.poll(80)
+    posted = feed.now
+    feed.set("running", "next")
+    feed.poll()
+    feed.set("question", "newer")
+    assert feed.poll(300)
+    assert "question" in feed.feed.context("T3") and run not in feed.feed.context("T3")
+    feed.set("running", "next")
+    feed.poll()
+    context = feed.feed.context("What did it do?")
+    assert run in context and "question" not in context
+    assert not feed.feed.context("fix it")
+    assert "Nothing" in feed.feed.reply("attention")
+    feed.poll(posted + 3600 - feed.now)
+    assert not feed.feed.context("what did it do?")
+
+
+@pytest.mark.parametrize("outcome", ["done", "failed"])
+def test_final_result_just_before_the_last_scan_can_follow_a_question_directly(feed, outcome):
+    feed.poll()
+    feed.set("question")
+    assert feed.poll()
+    result = feed.set(outcome, "finished")
+    feed.events = [replace(result, at=feed.now - 0.000001)]
+    assert not feed.poll()
+    assert feed.poll(180) and not feed.poll(200)
+    assert len(feed.texts) == 2
+
+
+def test_an_outcome_older_than_the_question_cannot_be_replayed(feed):
+    feed.poll()
+    question = feed.set("question")
+    assert feed.poll()
+    result = feed.set("done", "previous")
+    feed.events = [replace(result, at=question.at - 60)]
+    assert not feed.poll(180) and not feed.poll(200)
+
+
+def test_receipt_follows_only_the_named_items_of_the_last_successful_text(feed):
+    feed.poll()
+    first = feed.set("failed", f"run:thread:{TID}:ordinal:1")
+    feed.poll()
+    assert feed.poll(30)
+    feed.accept = False
+    ids = [f"22222222-2222-2222-2222-{i:012d}" for i in range(4)]
+    incoming = [Signal(t, "q", t, "question", "Other", feed.now) for t in ids]
+    feed.events = [first, *incoming]
+    assert not feed.poll(45) and TID in feed.feed.context("what happened?")
+    feed.accept = True
+    assert feed.poll(60) and "1 more" in feed.texts[-1]
+    context = feed.feed.context("what happened?")
+    assert TID not in context and ids[-1] not in context
+    assert all(tid in context for tid in ids[:3]) and "ambiguous" in context
+    feed.events = []
+    feed.poll()
+    feed.events = incoming
+    feed.poll()
+    assert not feed.feed.context("what happened?")
+
+
+def test_untrusted_title_or_version_cannot_become_a_lookup_instruction(feed):
+    feed.poll()
+    feed.set("done", f"run:thread:{TID}:ordinal:3\nunsafe", "unsafe")
+    feed.poll()
+    assert feed.poll(80)
+    assert "unsafe" not in feed.feed.context("what did it do?")
+    feed.set("running", "next")
+    feed.poll()
+    assert not feed.feed.context("what did it do?")
+
+
+def test_no_follow_up_to_stale_deleted_or_reassigned_work(feed):
+    feed.poll()
+    feed.set("question")
+    assert feed.poll()
+    feed.now += 125
+    assert feed.feed.context("what happened?") == ""
+    feed.poll()
+    assert TID in feed.feed.context("what happened?")
+    feed.db.close()
+    feed.load(OTHER)
+    assert feed.feed.context("what happened?") == ""
+    assert feed.db.execute("SELECT count(*) FROM attention_receipt").fetchone() == (0,)
+
+
 def test_questions_and_approvals_do_not_repeat_if_a_title_changes(feed):
     feed.poll()
     question = feed.set("question")
@@ -120,6 +229,70 @@ def test_muting_does_not_stop_status_or_queue_a_backlog(feed):
     assert feed.poll(160) == 0 and not feed.texts
     feed.set("approval", "new")
     assert feed.poll() == 1
+
+
+def test_blockers_preference_survives_restart_without_replaying_routine_updates(feed):
+    feed.poll()
+    feed.set("done")
+    assert not feed.poll()
+    assert "only" in feed.feed.reply("blockers only")
+    assert not feed.db.execute("SELECT 1 FROM attention WHERE due IS NOT NULL").fetchall()
+    feed.db.close()
+    feed.load()
+    assert not feed.poll(100) and "finished" in feed.feed.reply("catch up")
+    assert "blockers" in feed.feed.reply("t3")
+    feed.set("green", "green", link="https://github.com/shop/web/pull/2")
+    assert not feed.poll() and not feed.poll(100)
+    assert "passed" in feed.feed.reply("t3")
+    feed.set("red", "red", link="https://github.com/shop/web/pull/2")
+    assert not feed.poll() and feed.poll(25)
+    assert "failing" in feed.texts[0]
+    feed.set("question", "help")
+    assert feed.poll(30)
+    feed.set("done", "next")
+    assert not feed.poll()
+    feed.feed.reply("all updates")
+    assert not feed.poll(300)
+    feed.set("done", "new")
+    assert not feed.poll() and feed.poll(80)
+    assert len(feed.texts) == 3
+
+
+def test_alert_preferences_never_unmute_resume_or_discard_pending_blockers(feed):
+    feed.poll()
+    feed.feed.reply("mute t3")
+    assert "muted" in feed.feed.reply("blockers only")
+    feed.set("question")
+    assert not feed.poll()
+    assert "blockers" in feed.feed.reply("unmute t3")
+    feed.set("failed", "failure")
+    assert not feed.poll()
+    feed.feed.reply("blockers only")
+    assert feed.poll(30)
+    feed.stopped = True
+    assert "paused" in feed.feed.reply("all updates", paused=True)
+    feed.set("approval", "new")
+    assert not feed.poll(60)
+
+
+def test_existing_alert_store_keeps_mute_and_pending_state_on_upgrade(feed):
+    feed.poll()
+    feed.set("failed")
+    feed.poll()
+    feed.db.execute("DROP TABLE attention_receipt")
+    feed.db.execute("ALTER TABLE attention_meta DROP COLUMN blockers_only")
+    feed.db.commit()
+    feed.db.close()
+    feed.load()
+    assert feed.poll(25)
+    assert "failing" not in feed.texts[0] and "error" in feed.texts[0]
+    feed.feed.reply("mute t3")
+    feed.db.execute("ALTER TABLE attention_meta DROP COLUMN blockers_only")
+    feed.db.commit()
+    feed.db.close()
+    feed.load()
+    assert "muted" in feed.feed.reply("t3")
+    assert TID in feed.feed.context("what happened?")
 
 
 def test_retry_backoff_recovers_after_restart_but_not_after_resolution(feed):
@@ -199,6 +372,10 @@ def test_natural_shortcuts_and_tokyo_quiet_hours():
     assert a.command("What's happening in T3?") == "t3"
     assert a.command("Mute T3.") == "mute t3"
     assert a.command("Unmute t3") == "unmute t3"
+    assert a.command("Only tell me when T3 needs me.") == "blockers only"
+    assert a.command("tell me when T3 finishes too") == "all updates"
+    assert not a.command("only tell me when the build needs me")
+    assert not a.command("show me all T3 updates for the demo")
     assert not a.command("What needs me in the demo?")
     quiet = a.quiet_hours("22:00-06:00", "Asia/Tokyo")
     def at(hour):

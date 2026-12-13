@@ -80,9 +80,11 @@ def test_private_attention_commands_and_follow_up(gateway):
         src = gateway.src
         src.chat_type = "group"
         assert gateway.fire("mute T3") is None
+        assert gateway.fire("only tell me when T3 needs me") is None
         src.chat_type = "dm"
         src.user_id = "+12025550102"
         assert gateway.fire("what needs me?") is None
+        assert gateway.fire("T3 blockers only") is None
         src.user_id = OWNER
 
         async def ask(question):
@@ -93,12 +95,18 @@ def test_private_attention_commands_and_follow_up(gateway):
 
         for words in ("What needs me?", "what’s running?", "What did I miss?", "T3 status"):
             assert "Checkout" in await ask(words)
+        assert "blockers" not in await ask("T3 status")
+        assert "only" in await ask("only tell me when T3 needs me")
+        assert "blockers" in await ask("T3 status")
+        assert "completions" in await ask("tell me when T3 finishes too")
         gateway.env.update(HERMES_SESSION_ACTOR_ID=OWNER, HERMES_SESSION_PLATFORM="photon",
                            HERMES_SESSION_CHAT_TYPE="dm", HERMES_SESSION_CHAT_ID=src.chat_id,
                            HERMES_SESSION_KEY=gateway.runner._session_key_for_source(src))
         assert tid in gateway.hooks["pre_llm_call"](user_message="what happened?")["context"]
+        assert tid in gateway.hooks["pre_llm_call"](user_message="What did it do?")["context"]
         gateway.env["HERMES_SESSION_CHAT_TYPE"] = "group"
         assert tid not in gateway.hooks["pre_llm_call"](user_message="what happened?")["context"]
+        assert tid not in gateway.hooks["pre_llm_call"](user_message="What did it do?")["context"]
         assert "quiet" in await ask("mute t3")
         assert "muted" in await ask("t3 status")
         assert "again" in await ask("unmute T3")

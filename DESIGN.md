@@ -115,9 +115,13 @@ Resident's existing gateway poller reads the T3 database in read-only mode rough
 
 The first scan stays quiet. A question or approval can alert on the next scan. Failed runs, conflicts and failing checks get a short delay for retries. Unread completions qualify after at least two minutes of work. Routine updates wait 75 seconds and are spaced at least three minutes apart. Resident groups simultaneous changes, favors PR outcomes over duplicate run completions and drops superseded events, including overnight. A completed run says nothing about deployment.
 
-Updates use the same outbound path as `hermes send`, without a model turn. They go to the owner's Photon DM only. No alert can approve a request or start a review. `attention.db` under the profile's Resident data directory holds current display labels, thread and event IDs, PR links, retry state and the mute preference. Delivery is retried after a rejected send. A crash between sending and recording a receipt can cause a duplicate.
+Updates use the same outbound path as `hermes send`, without a model turn. They go to the owner's Photon DM only. No alert can approve a request or start a review. `attention.db` under the profile's Resident data directory holds current display labels, thread and event IDs, PR links, retry state and alert preferences. Delivery is retried after a rejected send. A crash between sending and recording a receipt can cause a duplicate.
 
 In the owner's direct chat, “what needs me?” lists blockers, “T3 status” shows work in progress and recent outcomes, and “what did I miss?” includes those outcomes alongside Resident jobs. “Mute T3” keeps these lookups available. “Unmute T3” resumes new alerts. The existing `STOP` control also pauses direct alerts.
+
+Text “only tell me when T3 needs me” to get questions, approvals, failures, review problems and conflicts. Completions and routine PR changes stay available on demand. “Tell me when T3 finishes too” restores the usual mix. This choice survives restarts. Switching preferences neither unmutes alerts nor replays a backlog.
+
+Ask “what did it do?” after a completion. For up to an hour, Resident can give Hermes the IDs of the runs named in the last accepted text. A later question on the same thread preserves that result until its original expiry. The next scan drops references when the thread leaves the visible set. An unrelated alert replaces them. The poller stores no answer text. On a related owner follow-up, Hermes can look up the final answer by run ID using the local T3 CLI. If a newer run is underway, its progress is separate from the earlier result. This requires the CLI to point at the same T3 environment and the result to be available there.
 
 ## Optional settings
 

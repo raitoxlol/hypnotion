@@ -385,7 +385,7 @@ def register(ctx) -> None:
         if command == "batch":
             latest = watch.reports.batch(session_key) or "No active or recent batches in this chat."
             return ("New work paused.\n" if pause.paused else "") + latest
-        if direct and command in {"t3", "attention", "mute t3", "unmute t3"}:
+        if direct and (command in {"t3", "attention"} or command in attention.ALERT_SETTINGS):
             managed = watch.open_in_chat(session_key) if command == "attention" else ()
             return watch.attention.reply(command, pause.paused, managed)
         jobs = resident.open_jobs(chat_key)

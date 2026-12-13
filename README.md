@@ -127,7 +127,7 @@ Owners can queue code changes and steer Hermes coding jobs. Members can start an
 ## Optional integrations
 
 - **T3 Code.** When Hermes launches a thread through T3 tools, Resident follows it with the local `t3` CLI. Questions and results return to the original session. SQLite keeps the watch across gateway restarts.
-- **Work you start in T3.** [Opt in to private iMessage updates](DESIGN.md#direct-t3-alerts) for questions, approvals, failures, long runs and pull requests. Ask “what needs me?” or “what did I miss?” to catch up. “Mute T3” and “unmute T3” control only these alerts.
+- **Work you start in T3.** [Opt in to private iMessage updates](DESIGN.md#direct-t3-alerts) for questions, approvals, failures, long runs and pull requests. Ask “what did it do?” about a recent result, even if the next run has started. Text “only tell me when T3 needs me” to save routine updates for your next catch-up.
 - **T3 CI fixes.** With `allow_pr: true` and `ci_fixes: true` on a repo, Resident can ask the original worker to fix failing checks and push to its own PR branch. Text **status** to see the current fix round. CI and review share a limit of two automatic attempts per job.
 - **T3 pull request review.** Set `review: true` to request a second model’s review. This can spend model credits and ask the original worker to **push fixes** up to twice. Leave both automatic fix paths off to avoid follow-up pushes. Resident itself has no merge command.
 - **Intake.** Schedule checks for failed CI on `main`, labeled issues, or failed production deployments. Nothing is scheduled by installing the plugin.
