@@ -1,10 +1,9 @@
 import json
 import sqlite3
 
-import importlib
-from conftest import ROOT
+from conftest import resident
 
-t3watch = importlib.import_module(ROOT.name + ".t3watch")
+t3watch = resident.t3watch
 TID = "11111111-2222-3333-4444-555555555555"
 
 

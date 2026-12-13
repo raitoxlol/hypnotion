@@ -1,9 +1,7 @@
-import importlib
+from conftest import resident
 
-from conftest import ROOT
-
-pause_mod = importlib.import_module(ROOT.name + ".pause")
-core = importlib.import_module(ROOT.name + ".core")
+pause_mod = resident.pause
+core = resident.core
 
 ROSTER = core.build_roster({"+15550100000": {"name": "Alex", "role": "owner"},
                             "+15550100001": {"name": "Sam", "role": "member"}})

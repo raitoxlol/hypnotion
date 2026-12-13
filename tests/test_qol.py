@@ -1,14 +1,13 @@
 import asyncio
-import importlib
 import sqlite3
 import time
 from types import SimpleNamespace
 
-from conftest import ROOT
+from conftest import resident
 
-qol = importlib.import_module(ROOT.name + ".qol")
-t3watch = importlib.import_module(ROOT.name + ".t3watch")
-ux = importlib.import_module(ROOT.name + ".ux")
+qol = resident.qol
+t3watch = resident.t3watch
+ux = resident.ux
 
 CHAT = "any;-;+15550100001"
 

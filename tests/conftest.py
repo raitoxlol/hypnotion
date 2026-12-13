@@ -1,7 +1,11 @@
-import importlib
+"""Load the checkout even if its directory is a versioned GitHub archive."""
+import importlib.util
 import pathlib
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT.parent))
-resident = importlib.import_module(ROOT.name)
+name = ROOT.name if ROOT.name.isidentifier() else "_resident_under_test"
+spec = importlib.util.spec_from_file_location(name, ROOT / "__init__.py")
+resident = importlib.util.module_from_spec(spec)
+sys.modules[name] = resident
+spec.loader.exec_module(resident)

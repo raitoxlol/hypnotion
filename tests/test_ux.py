@@ -1,12 +1,11 @@
 import asyncio
-import importlib
 import json
 import threading
 from types import SimpleNamespace
 
-from conftest import ROOT
+from conftest import resident
 
-ux = importlib.import_module(ROOT.name + ".ux")
+ux = resident.ux
 
 
 class Adapter:

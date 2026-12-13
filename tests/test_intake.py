@@ -1,9 +1,9 @@
 import importlib
 import sqlite3
 
-from conftest import ROOT
+from conftest import resident
 
-intake = importlib.import_module(ROOT.name + ".intake")
+intake = importlib.import_module(resident.__name__ + ".intake")
 
 
 def ledger():

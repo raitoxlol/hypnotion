@@ -1,12 +1,11 @@
-import importlib
 import json
-import pathlib
 import sqlite3
 
-PKG = pathlib.Path(__file__).resolve().parents[1].name
-core = importlib.import_module(f"{PKG}.core")
-res_mod = importlib.import_module(f"{PKG}.resident")
-store = importlib.import_module(f"{PKG}.store")
+from conftest import resident
+
+core = resident.core
+res_mod = resident.resident
+store = resident.store
 
 OWNER, MEMBER = "+12025550101", "+15550100002"
 ROSTER = core.build_roster({"+1 (202) 555-0101": {"name": "Alex", "role": "owner"}, MEMBER: "member"})

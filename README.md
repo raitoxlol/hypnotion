@@ -1,4 +1,4 @@
-[![Resident for Hermes Agent. Max texts first with a fix before a morning demo. Watch the 60-second film.](assets/morning.png)](https://github.com/raitoxlol/resident/releases/download/v0.8.0/Resident-Morning.mp4)
+[![Resident for Hermes Agent. Max texts first with a fix before a morning demo. Watch the 60-second film.](assets/morning.png)](https://github.com/raitoxlol/resident/releases/latest/download/Resident-Morning.mp4)
 
 # Resident
 
@@ -8,7 +8,7 @@
 
 **Your Hermes keeps working between texts.** Resident is an MIT plugin for [Hermes Agent](https://github.com/NousResearch/hermes-agent). Hand off work in iMessage, change the plan with a follow-up and put your phone away. Resident keeps track of open jobs across restarts. When a worker needs you or finishes, Hermes can text you first in the same conversation.
 
-[Watch the 60-second film](https://github.com/raitoxlol/resident/releases/download/v0.8.0/Resident-Morning.mp4) · [30-second cut](https://github.com/raitoxlol/resident/releases/download/v0.8.0/Resident-Morning-X.mp4) · [Replay it locally](#replay-the-demo) · [Install](#get-started)
+[Watch the 60-second film](https://github.com/raitoxlol/resident/releases/latest/download/Resident-Morning.mp4) · [30-second cut](https://github.com/raitoxlol/resident/releases/latest/download/Resident-Morning-X.mp4) · [Replay it locally](#replay-the-demo) · [Install](#get-started)
 
 > **You, last night**  hey max, usual demo prep?
 >
@@ -24,6 +24,8 @@ In the film, Max is a Hermes Agent with a saved preference and access to custome
 
 **Building software?** [Watch one text turn into three pull requests](https://github.com/raitoxlol/resident/releases/download/v0.8.0/Resident.mp4). Hermes or T3 workers take separate branches. You get one recap with results, blockers and any files the changes have in common.
 
+**New in 0.9** · Start work in T3 Code on your laptop and head out. With [private updates](DESIGN.md#direct-t3-alerts) enabled, your Hermes agent can text you when a worker has a question and skip a routine completion. Ask “what did it do?” about the last result, even after the next run starts. Approvals stay in T3.
+
 ## Where Resident fits
 
 Your Hermes chat, model, memory, skills and tools stay in place. Resident runs inside the gateway. It keeps track of the work the conversation started, routes questions back while workers are busy and saves the results across restarts.
@@ -33,7 +35,7 @@ Your Hermes chat, model, memory, skills and tools stay in place. Resident runs i
 | Text the agent you already use | Photon carries iMessages. Hermes authorizes the sender and handles the conversation. |
 | [Prepare a brief or draft an update](DESIGN.md#general-background-work-with-hermes-kanban) | Hermes assigns a Kanban worker. Resident ties the job to this chat so a follow-up can reach it and a result can come back here. |
 | Hand off 2–8 independent changes | Resident checks the whole list and queues it. Your Hermes Kanban worker profile can run each change in a separate Git worktree. |
-| See what’s ready | Resident reads local state and returns progress, PR links and blockers for the latest batch without a model call. |
+| See what’s ready | Ask Hermes about the latest batch, or text `batch status` for a local report with progress, PR links and blockers. |
 | Get a second review or retry a failed check | An optional T3 Code project can run a reviewer and send bounded fixes back to the original worker. |
 
 ## Get started
@@ -114,7 +116,7 @@ Restart or reload the plugin. The [foreman](factory/workers/foreman/worker.md) g
 
 | Send | What happens |
 | --- | --- |
-| `what’s ready?` or `how’s the batch?` | Lists each change in the latest active or recent batch, including shared paths at completion. Ordinary questions still reach Hermes when there’s no batch here. |
+| `what’s ready?` or `how’s the batch?` | Shows the latest active or recent batch, including shared paths at completion. Use `batch status` for an instant report when a batch exists. |
 | `status` or `what’s running` | Shows tracked work, pending decisions, reports waiting for Hermes, and whether new work is paused. |
 | `proof` | Shows up to two recent factory results in this chat, including the baseline, check and result when available. No model call. |
 | `catch up` or `what did I miss?` | Adds up to five outcomes from this chat over the last 24 hours, including PR links. Use `catch up` for an instant report. |
@@ -137,13 +139,13 @@ See the [configuration guide](DESIGN.md#optional-settings) for prerequisites, li
 
 ## Replay the demo
 
-[Download the v0.8.0 replay](https://github.com/raitoxlol/resident/releases/download/v0.8.0/Resident-Morning-Replay.zip) and unpack it. Run the following in the extracted `Resident-Replay` folder with Git, Node.js 20+ and [uv](https://docs.astral.sh/uv/) installed.
+[Download the latest replay](https://github.com/raitoxlol/resident/releases/latest/download/Resident-Morning-Replay.zip) and unpack it. Run the following in the extracted `Resident-Replay` folder with Git, Node.js 20+ and [uv](https://docs.astral.sh/uv/) installed.
 
 ```sh
 uv run --no-project --with-requirements requirements.txt python -B replay.py
 ```
 
-The replay runs the v0.8.0 plugin locally. It routes the Windows follow-up to the brief, reopens the database with three jobs still tracked and checks that repeated events stay quiet. It also creates eight worktrees, runs a shortcut test before and after the fix, counts SQLite queries and recovers a pending recap. Kanban, GitHub, Vercel, T3, workers and chat delivery use fixtures. You can try it without configuring Hermes or paying for model calls. The [Hermes integration test](#development) separately exercises the actual Kanban dispatcher.
+The replay runs the released plugin locally. It routes the Windows follow-up to the brief, reopens the database with three jobs still tracked and drops a question you already answered. It also creates eight worktrees, runs a shortcut test before and after the fix, counts SQLite queries and recovers a pending recap. Kanban, GitHub, Vercel, T3, workers and chat delivery use fixtures. You can try it without configuring Hermes or paying for model calls. The [Hermes integration tests](#development) separately exercise the actual Kanban dispatcher, gateway and agent loop.
 
 ## Development
 

@@ -1,10 +1,7 @@
-import importlib
 import threading
 import time
 
-from conftest import ROOT
-
-pkg = importlib.import_module(ROOT.name)
+from conftest import resident as pkg
 
 
 class Quiet:
@@ -50,8 +47,8 @@ def test_agent_workers_do_not_poll(monkeypatch, tmp_path):
 def test_a_reloaded_module_reuses_the_lock_its_process_holds(tmp_path):
     path = tmp_path / "poller.lock"
     assert pkg._LOCKS.setdefault(str(path), pkg._ProcessLock(path)).held()
-    again = importlib.reload(pkg)
-    assert again._LOCKS.setdefault(str(path), again._ProcessLock(path)).held()
+    pkg.__spec__.loader.exec_module(pkg)
+    assert pkg._LOCKS.setdefault(str(path), pkg._ProcessLock(path)).held()
 
 
 def test_only_the_gateway_takes_the_lock_and_polls(monkeypatch, tmp_path):

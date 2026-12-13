@@ -1,6 +1,6 @@
 name: resident
-version: 0.8.0
-description: "Hand Hermes a list of changes. Run Hermes or T3 workers on separate branches and get one recap with commits, PRs, blockers and shared files."
+version: 0.9.0
+description: "Keep Hermes working between texts. Track parallel jobs across restarts, steer workers from iMessage and let your agent decide which T3 updates deserve a text."
 provides_tools:
   - resident_code
   - resident_batch
