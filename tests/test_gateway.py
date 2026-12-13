@@ -68,7 +68,7 @@ def test_private_attention_commands_and_follow_up(gateway):
         alerts = watch.attention
         now = [10000]
         rows, sent, excluded = [], [], []
-        alerts.send = lambda text: sent.append(text) or True
+        alerts.wake = lambda text: sent.append(text) or True
         alerts.clock = lambda: now[0]
         alerts.read = lambda path, at, exclude: excluded.append(exclude) or rows
         watch.poll_attention()
@@ -76,7 +76,8 @@ def test_private_attention_commands_and_follow_up(gateway):
         rows.append(resident.attention.Signal(tid, "q1", tid, "question", "Checkout", now[0]))
         now[0] += 15
         watch.poll_attention()
-        assert len(sent) == 1 and "Checkout" in sent[0]
+        assert len(sent) == 1 and "Checkout" not in sent[0] and tid not in sent[0]
+        assert gateway.replies.empty()
         src = gateway.src
         src.chat_type = "group"
         assert gateway.fire("mute T3") is None
@@ -93,18 +94,34 @@ def test_private_attention_commands_and_follow_up(gateway):
             assert chat == src.chat_id and tid not in text
             return text
 
-        for words in ("What needs me?", "what’s running?", "What did I miss?", "T3 status"):
-            assert "Checkout" in await ask(words)
+        gateway.env.update(HERMES_SESSION_ACTOR_ID=OWNER, HERMES_SESSION_PLATFORM="photon",
+                           HERMES_SESSION_CHAT_TYPE="dm", HERMES_SESSION_CHAT_ID=src.chat_id,
+                           HERMES_SESSION_KEY=gateway.runner._session_key_for_source(src))
+        private = gateway.hooks["pre_llm_call"](user_message=sent[0], turn_id="auto")["context"]
+        assert "Checkout" in private and "resident_code" not in private and tid not in private
+        assert gateway.hooks["pre_tool_call"](turn_id="auto", tool_name="send_message")["action"] == "block"
+        assert gateway.hooks["pre_tool_call"](turn_id="human", tool_name="terminal") is None
+        assert not alerts.context("what happened?")
+        gateway.hooks["post_llm_call"](turn_id="auto", assistant_response="Which checkout flow should I test?")
+        assert gateway.hooks["pre_tool_call"](turn_id="auto", tool_name="terminal") is None
+        for words in ("What needs me?", "what’s running?", "What did I miss?", "How's T3?"):
+            assert gateway.fire(words) is None
+            assert "Checkout" in gateway.hooks["pre_llm_call"](user_message=words)["context"]
+            assert gateway.replies.empty()
+        assert "Checkout" in await ask("T3 status")
         assert "blockers" not in await ask("T3 status")
         assert "only" in await ask("only tell me when T3 needs me")
         assert "blockers" in await ask("T3 status")
         assert "completions" in await ask("tell me when T3 finishes too")
-        gateway.env.update(HERMES_SESSION_ACTOR_ID=OWNER, HERMES_SESSION_PLATFORM="photon",
-                           HERMES_SESSION_CHAT_TYPE="dm", HERMES_SESSION_CHAT_ID=src.chat_id,
-                           HERMES_SESSION_KEY=gateway.runner._session_key_for_source(src))
+        assert gateway.fire("STOP") is None
+        assert "PAUSED" in gateway.hooks["pre_llm_call"](user_message="What needs me?")["context"]
+        assert gateway.hooks["pre_llm_call"](user_message=sent[0], turn_id="paused")["action"] == "block"
+        assert gateway.fire("RESUME") is None
         assert tid in gateway.hooks["pre_llm_call"](user_message="what happened?")["context"]
         assert tid in gateway.hooks["pre_llm_call"](user_message="What did it do?")["context"]
         gateway.env["HERMES_SESSION_CHAT_TYPE"] = "group"
+        assert gateway.hooks["pre_llm_call"](user_message=sent[0], turn_id="other") == {
+            "action": "block", "message": "[SILENT]"}
         assert tid not in gateway.hooks["pre_llm_call"](user_message="what happened?")["context"]
         assert tid not in gateway.hooks["pre_llm_call"](user_message="What did it do?")["context"]
         assert "quiet" in await ask("mute t3")
@@ -122,6 +139,28 @@ def test_status_replies_without_a_turn(gateway):
     async def run():
         assert gateway.fire("status")["action"] == "skip"
         assert await asyncio.wait_for(gateway.replies.get(), 2) == (gateway.src.chat_id, "Nothing running.")
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("gateway", ["alerts"], indirect=True)
+def test_conversational_batch_question_goes_to_the_agent_only_for_an_existing_batch(gateway):
+    gateway.src.chat_type = "dm"
+    gateway.env.update(HERMES_SESSION_ACTOR_ID=OWNER, HERMES_SESSION_PLATFORM="photon",
+                       HERMES_SESSION_CHAT_TYPE="dm", HERMES_SESSION_CHAT_ID=gateway.src.chat_id,
+                       HERMES_SESSION_KEY=gateway.runner._session_key_for_source(gateway.src))
+    context = lambda: gateway.hooks["pre_llm_call"](user_message="What’s ready?")["context"]
+    assert "No active or recent" not in context() and gateway.fire("What’s ready?") is None
+    args = {"changes": [{"repo": "team/web", "goal": goal, "acceptance": "Tests pass"}
+                        for goal in ("Add retries", "Create a receipt")]}
+    assert json.loads(gateway.tools["resident_batch"](args))["status"] == "queued"
+
+    async def run():
+        assert gateway.fire("What’s ready?") is None
+        assert "0 of 2 finished" in context() and gateway.replies.empty()
+        assert gateway.fire("batch status")["action"] == "skip"
+        _, text = await asyncio.wait_for(gateway.replies.get(), 2)
+        assert "0 of 2 finished" in text
 
     asyncio.run(run())
 

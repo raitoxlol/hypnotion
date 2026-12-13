@@ -107,21 +107,26 @@ You can follow work you start in the T3 web or mobile app, including projects ou
 ```yaml
 t3_activity_db: ~/.t3/userdata/statev2.sqlite
 t3_quiet_hours: "22:00-06:00"
+t3_alert_details: false
 ```
 
 Use one owner in the roster. Enable Photon and gateway injection. The owner's phone number must match the Photon home channel and appear explicitly in the Photon sender allowlist. Quiet hours use the profile's timezone. Omit the hours for round-the-clock updates. Remove `t3_activity_db` and reload to disable this integration.
 
-Resident's existing gateway poller reads the T3 database in read-only mode roughly every 15 seconds. It looks at project and thread names, run times, request types and GitHub PR metadata. It skips transcripts, child agents, archived, settled and snoozed work, and jobs Resident is already reporting. A T3 schema change can interrupt these alerts. The original coding queue continues independently.
+Resident's gateway poller reads local T3 metadata in read-only mode roughly every 15 seconds. It looks at project and thread names, run times, request types and GitHub PR metadata. It skips child agents, archived, settled and snoozed work, and jobs Resident is already reporting. A T3 schema change can interrupt these alerts. The original coding queue continues independently.
 
 The first scan stays quiet. A question or approval can alert on the next scan. Failed runs, conflicts and failing checks get a short delay for retries. Unread completions qualify after at least two minutes of work. Routine updates wait 75 seconds and are spaced at least three minutes apart. Resident groups simultaneous changes, favors PR outcomes over duplicate run completions and drops superseded events, including overnight. A completed run says nothing about deployment.
 
-Updates use the same outbound path as `hermes send`, without a model turn. They go to the owner's Photon DM only. No alert can approve a request or start a review. `attention.db` under the profile's Resident data directory holds current display labels, thread and event IDs, PR links, retry state and alert preferences. Delivery is retried after a rejected send. A crash between sending and recording a receipt can cause a duplicate.
+For each group, Resident asks Hermes to start a private turn in the owner's Photon DM. It queues opaque references and checks the events again before inference. A stale or muted group is dropped. Hermes sees up to three current items, decides whether to interrupt and writes the text in the profile's usual voice. It can stay silent. These turns can cost model credits even when no text is sent. Resident blocks tools on the notification turn. Approvals stay in T3.
 
-In the owner's direct chat, “what needs me?” lists blockers, “T3 status” shows work in progress and recent outcomes, and “what did I miss?” includes those outcomes alongside Resident jobs. “Mute T3” keeps these lookups available. “Unmute T3” resumes new alerts. The existing `STOP` control also pauses direct alerts.
+By default the model receives only the work label, event type, and any relevant PR link. With `t3_alert_details: true`, it can also receive a filtered opening line from the matching run's last non-streaming assistant message (up to 360 characters), the first pending question (220), or the linked PR title (120). This optional lookup skips user messages, tool output and command bodies. The filter cannot guarantee removal of sensitive information. Enable it only if the profile's model and conversation history are suitable for that content.
+
+`attention.db` in the profile's Resident data directory holds display labels, thread and event IDs, PR links, retry state and preferences. If the gateway refuses a handoff, Resident backs off and retries while the event is current. Acceptance starts the cooldown. It does not prove delivery. There is no direct-send fallback. A crash between scheduling and recording acceptance can cause a duplicate.
+
+Ask “what needs me?” or “what did I miss?” in the owner's direct chat. Hermes answers using the current status, including Resident jobs where relevant. The literal shortcuts `status`, `T3 status` and `catch up` still read local state without inference. “Mute T3” keeps these lookups available. “Unmute T3” resumes new alerts. The existing `STOP` control also pauses direct alerts.
 
 Text “only tell me when T3 needs me” to get questions, approvals, failures, review problems and conflicts. Completions and routine PR changes stay available on demand. “Tell me when T3 finishes too” restores the usual mix. This choice survives restarts. Switching preferences neither unmutes alerts nor replays a backlog.
 
-Ask “what did it do?” after a completion. For up to an hour, Resident can give Hermes a reference to the last reported result for each thread named in the latest text. Questions and PR updates on the same thread preserve that result until its original expiry. The next scan drops references when the thread leaves the visible set. An unrelated alert replaces them. The poller stores no answer text. On a related owner follow-up, Hermes can look up the final answer by run ID using the local T3 CLI. If a newer run is underway, its progress is separate from the earlier result. This requires the CLI to point at the same T3 environment and the result to be available there.
+Ask “what did it do?” after a completion. For up to an hour, Resident can give Hermes a reference to the last reported result for each thread in the most recent group that produced a reply. A silent turn leaves those references alone. Questions and PR updates on the same thread preserve that result until its original expiry. The next scan drops references when the thread leaves the visible set. An unrelated alert replaces them. The poller stores no answer text. On a related owner follow-up, Hermes can look up the final answer by run ID using the local T3 CLI. If a newer run is underway, its progress is separate from the earlier result. This requires the CLI to point at the same T3 environment and the result to be available there.
 
 ## Optional settings
 

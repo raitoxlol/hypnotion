@@ -12,13 +12,15 @@ import threading
 import time
 from zoneinfo import ZoneInfo
 
+from . import briefing
 from .core import normalize_handle
-from .resident import parse_tool_result
+from .qol import is_batch
 from .t3_activity import BLOCKERS, DAY, INPUT, SUMMARY, Signal, snapshot
 
 logger = logging.getLogger("resident")
 
 ALERT_LIMIT = 3
+CLAIM_SECONDS = 120
 FOLLOW_UP_SECONDS = 3600
 ALERT_SETTINGS = {"mute t3", "unmute t3", "blockers only", "all updates"}
 _OUTCOMES = {"done", "failed"}
@@ -31,30 +33,28 @@ _FOLLOW_UP = re.compile(r"\b(t3|that one|fix it|which pr|follow up)\b", re.I)
 
 
 def owner_route(owner, channel, allowed):
-    """Only deliver to a direct, explicitly authorized Photon home."""
+    """Only wake the profile's own explicitly authorized Photon DM."""
     if not re.fullmatch(r"\+[0-9]{6,15}", owner):
         return None
     target = f"any;-;{owner}"
-    if channel not in {owner, target} or owner not in {normalize_handle(h) for h in allowed.split(",")}:
+    if channel not in {owner, target} or owner not in {normalize_handle(h) for h in (allowed or "").split(",")}:
         return None
-    return "photon:" + target
+    return {"platform": "photon", "chat_type": "dm", "chat_id": target, "user_id": owner}
 
 
-def sender(home, owner, allowed):
-    """The gateway's shared worker thread has no ambient profile. Bind the owner for each send."""
-    def send(text):
+def agent_wake(home, owner, allowed, inject):
+    """The poller has no ambient profile. Resolve consent and origin before every handoff."""
+    def wake(text):
         from agent.runtime_scope import bind_state, scope_for_profile
         from gateway.platforms._shared import platform_gate_env
         with bind_state(scope_for_profile(home), hydrate_secrets=False, terminal=False):
-            from gateway.outbound.send import send_message_tool
             target = owner_route(owner, platform_gate_env("PHOTON_HOME_CHANNEL"),
                                  platform_gate_env("PHOTON_ALLOWED_USERS"))
-            if not target or not allowed():
+            if not target or not callable(inject) or not allowed():
                 return False
-            # Same direct delivery and session mirror as "hermes send". No agent turn.
-            out = parse_tool_result(send_message_tool({"target": target, "message": text}))
-            return out.get("success") is True and not out.get("skipped") and not out.get("error")
-    return send
+            # Hermes owns the session, model turn, intentional silence and final delivery.
+            return inject(text, origin=target) is True
+    return wake
 
 
 def command(text: str) -> str:
@@ -74,6 +74,19 @@ def command(text: str) -> str:
     if words in {"tell me when t3 finishes too", "send all t3 updates", "send all t3 alerts"}:
         return "all updates"
     return ""
+
+
+def question(text: str) -> str:
+    """Let the agent answer conversational questions. Literal shortcuts stay instant."""
+    words = " ".join(text.lower().replace("’", "'").split()).rstrip("?.!")
+    if words == "what did i miss":
+        return "catch up"
+    if words in {"what's running", "whats running"}:
+        return "status"
+    if is_batch(words) and words != "batch status":
+        return "batch"
+    kind = command(words)
+    return kind if kind in {"attention", "t3"} and words != "t3 status" else ""
 
 
 def quiet_hours(hours: str, timezone: str):
@@ -152,10 +165,12 @@ def _due(event: Signal, previous: Observation | None, last: float, now: float):
 class Attention:
     """Keep only the current observation per run/PR. Superseded notices cannot fire later."""
 
-    def __init__(self, db: sqlite3.Connection, path: Path, owner: str, send, *,
-                 quiet=lambda now: False, clock=time.time, read=snapshot):
+    def __init__(self, db: sqlite3.Connection, path: Path, owner: str, wake, *,
+                 quiet=lambda now: False, clock=time.time, read=snapshot, details=False):
         self.db, self.path, self.owner = db, path, owner
-        self.send, self.quiet, self.clock, self.read = send, quiet, clock, read
+        self.wake, self.quiet, self.clock, self.read = wake, quiet, clock, read
+        self.details = details
+        self._turns = {}
         self.lock = threading.Lock()
         self.scope = hashlib.sha256(f"{owner}\0{path.resolve()}".encode()).hexdigest()
         with db:
@@ -239,7 +254,7 @@ class Attention:
         # Claim in the same transaction. A crash releases the attempt after two minutes.
         for s, tries in ready:
             self.db.execute("UPDATE attention SET due=?,attempts=? WHERE topic=?",
-                            (now + 120, tries + 1, s.topic))
+                            (now + CLAIM_SECONDS, tries + 1, s.topic))
         return ready
 
     def _remember(self, items, now):
@@ -272,11 +287,10 @@ class Attention:
                 if not ready:
                     return 0
         items = [s for s, _ in ready]
-        text = _lines(items, ALERT_LIMIT)
         try:
-            accepted = self.send(text)
+            accepted = self.wake(briefing.request(items[:ALERT_LIMIT], now, max(0, len(items) - ALERT_LIMIT)))
         except Exception:
-            logger.warning("resident: T3 notification was not accepted")
+            logger.warning("resident: T3 agent turn was not accepted")
             accepted = False
         with self.lock, self.db:
             self.db.execute("BEGIN IMMEDIATE")
@@ -287,8 +301,57 @@ class Attention:
                                 (None if accepted else retry, now if accepted else None, s.topic, s.version, s.kind))
             if accepted:
                 self.db.execute("UPDATE attention_meta SET sent=? WHERE id=1", (now,))
-                self._remember(items, now)
         return int(accepted)
+
+    def prepare(self, request, turn_id, paused, exclude=()):
+        """Revalidate a queued event at inference time. The owner may already have acted."""
+        if not turn_id:
+            return briefing.SILENT
+        issued, more, keys = request
+        now = self.clock()
+        with self.lock:
+            scanned, muted, _, blockers_only = self._meta()
+            if (muted or paused or self.quiet(now) or now - scanned > 120
+                    or not 0 <= now - issued < FOLLOW_UP_SECONDS):
+                return briefing.SILENT
+            # A fast gateway can start the turn during wake(), before poll() records
+            # acceptance. In that case the two-minute claim identifies this attempt.
+            claimed = {briefing.key(r.event) for r in self._rows().values()
+                       if r.attempts and ((r.posted is not None and int(r.posted) == issued)
+                                          or (r.due is not None and int(r.due - CLAIM_SECONDS) == issued))}
+        try:
+            current = {briefing.key(s): s for s in self.read(self.path, now, set(exclude))
+                       if s.notify and (not blockers_only or s.kind in BLOCKERS)}
+        except (OSError, sqlite3.Error, ValueError):
+            return briefing.SILENT
+        items = tuple(current[k] for k in keys if k in claimed and k in current)
+        if not items:
+            return briefing.SILENT
+        note = briefing.render(items, self.path if self.details else None, more)
+        with self.lock:
+            # Suppress a new wake if an abnormal number of turns never finalized. Never
+            # evict a live guard to make room for another turn.
+            if len(self._turns) >= 128:
+                return briefing.SILENT
+            self._turns[turn_id] = items
+        return note
+
+    def guard(self, turn_id):
+        with self.lock:
+            if turn_id in self._turns:
+                return {"action": "block", "message": "This notification is read-only. Reply directly or use [SILENT]."}
+
+    def finish(self, turn_id, response):
+        """A queued or deliberately silent turn is not an alert the owner can reply to."""
+        with self.lock, self.db:
+            items = self._turns.pop(turn_id, ())
+            if not items or not isinstance(response, str) or not response.strip():
+                return
+            if briefing.silent(response):
+                return
+            self.db.execute("BEGIN IMMEDIATE")
+            self._meta()
+            self._remember(items, self.clock())
 
     def context(self, user_message) -> str:
         """Resolve follow-ups to a recent alert, without putting raw T3 titles into the prompt."""
@@ -299,11 +362,11 @@ class Attention:
             return ""
         now = self.clock()
         with self.lock:
-            scanned, _, sent, _ = self._meta()
-            if now - scanned > 120 or not sent or not 0 <= now - sent < FOLLOW_UP_SECONDS:
+            scanned, _, _, _ = self._meta()
+            if now - scanned > 120:
                 return ""
             related = self.db.execute("""SELECT r.topic,r.thread,r.kind,r.version,
-                    a.kind=r.kind AND a.version=r.version AND r.posted=m.sent
+                    a.kind=r.kind AND a.version=r.version AND r.posted=(SELECT MAX(posted) FROM attention_receipt)
                 FROM attention_receipt r JOIN attention a ON a.topic=r.topic AND a.thread=r.thread
                 JOIN attention_meta m ON m.scope=? WHERE r.posted>? AND r.posted<=?
                 ORDER BY r.position""", (self.scope, now - FOLLOW_UP_SECONDS, now)).fetchall()
@@ -325,7 +388,7 @@ class Attention:
             muted = request == "mute t3"
             self.db.execute("UPDATE attention_meta SET muted=? WHERE id=1", (int(muted),))
             if muted:
-                self.db.execute("UPDATE attention SET due=NULL")
+                self.db.execute("UPDATE attention SET due=NULL, posted=NULL")
                 return "I’ll keep T3 quiet. You can still ask me what’s running."
             if paused:
                 return "T3 alerts are on. Resident is still paused."

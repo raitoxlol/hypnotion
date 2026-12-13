@@ -9,6 +9,8 @@ provides_tools:
   - resident_react
 provides_hooks:
   - pre_llm_call
+  - pre_tool_call
+  - post_llm_call
   - post_tool_call
   - pre_gateway_dispatch
 config_schema:
@@ -39,7 +41,11 @@ config_schema:
   t3_activity_db:
     type: str
     default: ""
-    description: "Opt in to owner-only Photon updates about direct T3 work. Absolute path to the local T3 v2 state database. Empty disables it."
+    description: "Let Hermes decide what to text the Photon owner about direct T3 work. Absolute path to local T3 v2 state. Empty disables it."
+  t3_alert_details:
+    type: bool
+    default: false
+    description: "Give the agent a short excerpt from the exact reported result, open question or PR title for a private T3 alert."
   t3_quiet_hours:
     type: str
     default: ""

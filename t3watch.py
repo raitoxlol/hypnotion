@@ -213,14 +213,15 @@ class T3Watch:
 
     # ---------- on the poller thread ----------
 
-    def poll_attention(self):
-        # Do not re-report a run which already returns to its originating Hermes conversation.
-        if self.attention is None:
-            return
+    def managed_threads(self):
+        """Work already returning to its originating conversation has its own delivery path."""
         with self._lock:
-            managed = {row[0] for row in self._conn.execute(
+            return {row[0] for row in self._conn.execute(
                 "SELECT thread_id FROM t3_jobs WHERE state!='finished' AND thread_id NOT LIKE 'kanban:%'")}
-        self.attention.poll(managed, self._paused)
+
+    def poll_attention(self):
+        if self.attention is not None:
+            self.attention.poll(self.managed_threads(), self._paused)
 
     def watching(self) -> list[dict]:
         with self._lock:

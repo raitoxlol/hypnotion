@@ -17,7 +17,7 @@ NOW = 1796994000
 
 class Replay:
     def __init__(self, tmp_path):
-        self.now, self.events, self.texts = NOW, [], []
+        self.now, self.events, self.wakes = NOW, [], []
         self.stopped = self.night = False
         self.accept = True
         self.path = tmp_path / "attention.db"
@@ -25,18 +25,25 @@ class Replay:
 
     def load(self, owner=OWNER):
         self.db = sqlite3.connect(self.path, check_same_thread=False)
-        self.feed = a.Attention(self.db, self.path.parent / "state.sqlite", owner, self.send,
+        self.feed = a.Attention(self.db, self.path.parent / "state.sqlite", owner, self.wake,
                                 clock=lambda: self.now, quiet=lambda now: self.night,
                                 read=lambda path, now, exclude: [e for e in self.events if e.thread not in exclude])
 
-    def send(self, text):
+    def wake(self, text):
         assert not self.db.in_transaction
-        self.texts.append(text)
+        self.wakes.append(text)
         return self.accept
 
     def poll(self, advance=15, exclude=()):
         self.now += advance
-        return self.feed.poll(set(exclude), lambda: self.stopped)
+        accepted = self.feed.poll(set(exclude), lambda: self.stopped)
+        if accepted:
+            turn = f"turn-{len(self.wakes)}"
+            note = self.feed.prepare(a.briefing.parse(self.wakes[-1]), turn, self.stopped)
+            assert note != a.briefing.SILENT
+            self.facts = json.loads(note.splitlines()[-1])
+            self.feed.finish(turn, "A fixture agent reply.")
+        return accepted
 
     def set(self, kind, version="a", title="Login", **kwargs):
         signal = Signal(TID, version, TID, kind, title, self.now, **kwargs)
@@ -57,13 +64,13 @@ def test_silent_first_snapshot_and_restart_do_not_replay_old_work(feed):
     assert "Login" in feed.feed.reply("t3")
     feed.db.close()
     feed.load()
-    assert feed.poll() == 0 and not feed.texts
+    assert feed.poll() == 0 and not feed.wakes
     feed.set("question", "b")
     assert feed.poll() == 1
     feed.db.close()
     feed.load()
     assert not feed.poll(60) and not feed.poll(300)
-    assert len(feed.texts) == 1 and TID not in feed.texts[0]
+    assert len(feed.wakes) == 1 and TID not in feed.wakes[0]
     assert TID in feed.feed.context("What happened?")
     assert feed.feed.context("What's for dinner?") == ""
     assert feed.feed.context("T3 please") and "Login" not in feed.feed.context("T3 please")
@@ -151,7 +158,7 @@ def test_final_result_just_before_the_last_scan_can_follow_a_question_directly(f
     feed.events = [replace(result, at=feed.now - 0.000001)]
     assert not feed.poll()
     assert feed.poll(180) and not feed.poll(200)
-    assert len(feed.texts) == 2
+    assert len(feed.wakes) == 2
 
 
 def test_an_outcome_older_than_the_question_cannot_be_replayed(feed):
@@ -174,7 +181,7 @@ def test_receipt_follows_only_the_named_items_of_the_last_successful_text(feed):
     feed.events = [first, *incoming]
     assert not feed.poll(45) and TID in feed.feed.context("what happened?")
     feed.accept = True
-    assert feed.poll(60) and "1 more" in feed.texts[-1]
+    assert feed.poll(60) and feed.facts["more_at_time_of_check"] == 1
     context = feed.feed.context("what happened?")
     assert TID not in context and ids[-1] not in context
     assert all(tid in context for tid in ids[:3]) and "ambiguous" in context
@@ -213,11 +220,11 @@ def test_no_follow_up_to_stale_deleted_or_reassigned_work(feed):
 def test_questions_and_approvals_do_not_repeat_if_a_title_changes(feed):
     feed.poll()
     question = feed.set("question")
-    assert feed.poll() == 1 and "question" in feed.texts[-1]
+    assert feed.poll() == 1 and feed.facts["changes"][0]["state"] == "question"
     feed.events = [replace(question, label="Renamed")]
     assert feed.poll(120) == 0 and "Renamed" in feed.feed.reply("attention")
     feed.set("command", "another-request")
-    assert feed.poll() == 1 and "command" in feed.texts[-1]
+    assert feed.poll() == 1 and feed.facts["changes"][0]["state"] == "command"
     feed.set("running", "next")
     assert feed.poll() == 0 and feed.feed.context("fix it") == ""
     assert "Nothing" in feed.feed.reply("attention")
@@ -232,15 +239,92 @@ def test_resolved_or_read_events_never_survive_quiet_hours(feed):
     assert feed.poll() == 0
     feed.events = [replace(feed.events[0], notify=False)]
     feed.night = False
-    assert feed.poll(200) == 0 and not feed.texts
+    assert feed.poll(200) == 0 and not feed.wakes
     feed.night = True
     feed.set("approval", "need")
     feed.poll()
     feed.db.close()
     feed.load()
     feed.night = False
-    assert feed.poll(3600) == 1 and "approval" in feed.texts[-1]
+    assert feed.poll(3600) == 1 and feed.facts["changes"][0]["state"] == "approval"
     assert feed.poll(900) == 0
+
+
+@pytest.mark.parametrize("change", [
+    "read", "resolved", "superseded", "muted", "paused", "night", "expired", "stale",
+    "managed", "blockers only", "unavailable", "mute then unmute",
+])
+def test_queued_updates_are_checked_again_before_inference(feed, change):
+    feed.poll()
+    event = feed.set("done")
+    feed.poll()
+    feed.now += 80
+    assert feed.feed.poll(set(), lambda: False)
+    request = a.briefing.parse(feed.wakes[-1])
+    assert not feed.feed.context("what did it do?")
+    if change == "read":
+        feed.events = [replace(event, notify=False)]
+    elif change == "resolved":
+        feed.events.clear()
+    elif change == "superseded":
+        feed.set("running", "new")
+    elif change in {"muted", "mute then unmute"}:
+        feed.feed.reply("mute t3")
+        if change == "mute then unmute":
+            feed.feed.reply("unmute t3")
+    elif change == "expired":
+        feed.poll(3601)
+    elif change == "stale":
+        feed.now += 121
+    elif change == "blockers only":
+        feed.feed.reply("blockers only")
+    elif change == "unavailable":
+        feed.feed.read = a.snapshot  # No T3 database at this path.
+    feed.night = change == "night"
+    exclude = {TID} if change == "managed" else set()
+    assert feed.feed.prepare(request, "turn", change == "paused", exclude) == a.briefing.SILENT
+    assert feed.feed.guard("turn") is None and not feed.feed.context("what did it do?")
+
+
+def test_synchronous_gateway_can_start_during_the_poll_but_an_old_claim_cannot_replay(feed):
+    feed.poll()
+    feed.set("question")
+    notes = []
+
+    def immediate(text):
+        req = a.briefing.parse(text)
+        notes.append(feed.feed.prepare(req, "inline", False))
+        feed.feed.finish("inline", "Ready to decide?")
+        feed.wakes.append(text)
+        return True
+
+    feed.feed.wake = immediate
+    feed.now += 10.5
+    assert feed.feed.poll(set(), lambda: False) and len(notes) == 1
+    assert "Login" in notes[0] and TID in feed.feed.context("T3")
+    issued, more, keys = a.briefing.parse(feed.wakes[0])
+    assert feed.feed.prepare((issued - 5, more, keys), "late", False) == a.briefing.SILENT
+
+
+@pytest.mark.parametrize("reply", [None, "", "  ", " [SILENT] ", "NO_REPLY"])
+def test_silence_never_replaces_the_last_spoken_update(feed, reply):
+    feed.poll()
+    first = feed.set("done", f"run:thread:{TID}:ordinal:12")
+    feed.poll()
+    assert feed.poll(80)
+    other = "22222222-2222-2222-2222-222222222222"
+    feed.events.append(Signal(other, "q", other, "question", "New work", feed.now))
+    feed.now += 45
+    assert feed.feed.poll(set(), lambda: False)
+    request = a.briefing.parse(feed.wakes[-1])
+    assert "New work" in feed.feed.prepare(request, "background", False)
+    assert feed.feed.guard("background") and not feed.feed.guard("human")
+    feed.feed.finish("human", "A separate reply.")
+    assert feed.feed.guard("background")
+    feed.feed.finish("background", reply)
+    context = feed.feed.context("What did it do?")
+    assert first.version in context and other not in context and not feed.feed.guard("background")
+    assert not feed.poll(300)  # The gateway accepted the turn, there is nothing to retry.
 
 
 def test_muting_does_not_stop_status_or_queue_a_backlog(feed):
@@ -258,7 +342,7 @@ def test_muting_does_not_stop_status_or_queue_a_backlog(feed):
     feed.set("question")
     feed.poll()
     feed.stopped = False
-    assert feed.poll(160) == 0 and not feed.texts
+    assert feed.poll(160) == 0 and not feed.wakes
     feed.set("approval", "new")
     assert feed.poll() == 1
 
@@ -278,7 +362,7 @@ def test_blockers_preference_survives_restart_without_replaying_routine_updates(
     assert "passed" in feed.feed.reply("t3")
     feed.set("red", "red", link="https://github.com/shop/web/pull/2")
     assert not feed.poll() and feed.poll(25)
-    assert "failing" in feed.texts[0]
+    assert feed.facts["changes"][0]["state"] == "red"
     feed.set("question", "help")
     assert feed.poll(30)
     feed.set("done", "next")
@@ -287,7 +371,7 @@ def test_blockers_preference_survives_restart_without_replaying_routine_updates(
     assert not feed.poll(300)
     feed.set("done", "new")
     assert not feed.poll() and feed.poll(80)
-    assert len(feed.texts) == 3
+    assert len(feed.wakes) == 3
 
 
 def test_alert_preferences_never_unmute_resume_or_discard_pending_blockers(feed):
@@ -317,7 +401,7 @@ def test_existing_alert_store_keeps_mute_and_pending_state_on_upgrade(feed):
     feed.db.close()
     feed.load()
     assert feed.poll(25)
-    assert "failing" not in feed.texts[0] and "error" in feed.texts[0]
+    assert feed.facts["changes"][0]["state"] == "failed"
     feed.feed.reply("mute t3")
     feed.db.execute("ALTER TABLE attention_meta DROP COLUMN blockers_only")
     feed.db.commit()
@@ -331,19 +415,19 @@ def test_retry_backoff_recovers_after_restart_but_not_after_resolution(feed):
     feed.poll()
     feed.accept = False
     feed.set("question")
-    assert feed.poll() == 0 and len(feed.texts) == 1
+    assert feed.poll() == 0 and len(feed.wakes) == 1
     feed.poll()
-    assert len(feed.texts) == 1
+    assert len(feed.wakes) == 1
     feed.db.close()
     feed.load()
     feed.accept = True
-    assert feed.poll(60) == 1 and len(feed.texts) == 2
+    assert feed.poll(60) == 1 and len(feed.wakes) == 2
     assert not feed.poll(180)
     feed.accept = False
     feed.set("edit", "new")
     feed.poll()
     feed.events = []
-    assert not feed.poll(180) and len(feed.texts) == 3
+    assert not feed.poll(180) and len(feed.wakes) == 3
 
 
 def test_long_completion_and_pr_changes_coalesce_and_retry_noise_clears(feed):
@@ -355,12 +439,12 @@ def test_long_completion_and_pr_changes_coalesce_and_retry_noise_clears(feed):
     feed.events = [done, replace(pr, kind="green", version="green")]
     assert feed.poll() == 0
     assert feed.poll(90) == 1
-    assert "passed" in feed.texts[-1] and "finished" not in feed.texts[-1]
+    assert [change["state"] for change in feed.facts["changes"]] == ["green"]
     feed.events = [replace(pr, kind="red", version="red")]
     feed.poll(100)
     feed.events = [pr]
     assert feed.poll(120) == 0 and feed.poll(180) == 0
-    assert len(feed.texts) == 1
+    assert len(feed.wakes) == 1
 
 
 def test_burst_is_one_message_and_resident_work_is_excluded(feed):
@@ -368,7 +452,8 @@ def test_burst_is_one_message_and_resident_work_is_excluded(feed):
     item = feed.set("approval")
     feed.events += [replace(item, topic=str(i), thread=str(i), label="Other project") for i in range(6)]
     assert feed.poll(exclude={TID}) == 1
-    assert len(feed.texts) == 1 and "Login" not in feed.texts[0] and "3 more" in feed.texts[0]
+    assert len(feed.wakes) == 1 and feed.facts["more_at_time_of_check"] == 3
+    assert all(change["work"] == "Other project" for change in feed.facts["changes"])
     assert feed.poll(200, {TID}) == 0
     feed.db.close()
     feed.load(OTHER)
@@ -388,8 +473,10 @@ def test_stale_feed_is_honest_and_broken_database_does_not_create_one(tmp_path, 
 
 
 def test_owner_contact_must_be_an_exact_authorized_direct_message(feed):
-    assert a.owner_route(OWNER, OWNER, OWNER) == "photon:any;-;" + OWNER
+    assert a.owner_route(OWNER, OWNER, OWNER) == {
+        "platform": "photon", "chat_id": "any;-;" + OWNER, "user_id": OWNER, "chat_type": "dm"}
     assert not a.owner_route(OWNER, OWNER, "*")
+    assert not a.owner_route(OWNER, OWNER, None)
     assert not a.owner_route(OWNER, OTHER, OWNER)
     assert not a.owner_route(OWNER, "any;+;" + OWNER, OWNER)
     assert not a.owner_route("someone", "someone", "someone")
@@ -544,3 +631,81 @@ def test_titles_cannot_attach_files_or_inject_new_lines(projection):
     db.commit()
     [s] = a.snapshot(path, NOW, set())
     assert "MEDIA" not in s.label and "unsafe" not in s.label and "\n" not in s.label
+
+
+def test_reported_result_is_opt_in_exact_and_only_read_at_the_agent_turn(projection, feed):
+    db, path = projection
+    db.execute("""CREATE TABLE orchestration_v2_projection_messages(
+        thread_id,run_id,role,streaming,created_at,payload_json)""")
+    for i, (topic, run, role, streaming, body) in enumerate([
+        (TID, "r", "assistant", 0, "Earlier draft"),
+        (TID, "r", "assistant", 0, "**Checkout retries passed.**\n\nPrivate logs /tmp/foo"),
+        (TID, "r", "assistant", 1, "Unfinished draft"),
+        (TID, "r", "user", 0, "User content"),
+        (TID, "r", "tool", 0, "Raw tool output"),
+        (TID, "later", "assistant", 0, "Another run"),
+        ("elsewhere", "r", "assistant", 0, "Another thread"),
+    ]):
+        db.execute("INSERT INTO orchestration_v2_projection_messages VALUES (?,?,?,?,?,?)",
+                   (topic, run, role, streaming, i, json.dumps({"text": body})))
+    db.commit()
+    before = path.read_bytes()
+    feed.feed.path = path
+    feed.poll()
+    feed.set("done", "r")
+    feed.poll()
+    feed.now += 80
+    assert feed.feed.poll(set(), lambda: False)
+    assert "Checkout" not in feed.wakes[-1]
+    req = a.briefing.parse(feed.wakes[-1])
+    assert "reported_result" not in feed.feed.prepare(req, "default", False)
+    feed.feed.finish("default", "[SILENT]")
+    feed.feed.details = True
+    note = feed.feed.prepare(req, "enabled", False)
+    assert json.loads(note.splitlines()[-1]) == {"changes": [
+        {"state": "done", "work": "Login", "reported_result": "Checkout retries passed."}]}
+    feed.feed.finish("enabled", "The checkout fix passed.")
+    assert "Checkout" not in str(list(feed.db.iterdump()))
+    assert path.read_bytes() == before
+
+
+def test_question_matches_the_open_request_only(projection):
+    db, path = projection
+    db.executescript("""
+        CREATE TABLE orchestration_v2_projection_turn_items(thread_id,node_id,type,payload_json);
+    """)
+    db.execute("INSERT INTO orchestration_v2_projection_nodes VALUES ('n',?,'r')", (TID,))
+    db.execute("INSERT INTO orchestration_v2_projection_runtime_requests VALUES "
+               "(?,'q','n','pending','user_input',?,NULL)", (TID, stamp(NOW)))
+    for node, req, question in [("other", "q", "Other node"), ("n", "old", "Earlier"),
+                                ("n", "q", "Should this cover guests?")]:
+        payload = {"requestId": req, "questions": [{"question": question, "options": ["private"]}]}
+        db.execute("INSERT INTO orchestration_v2_projection_turn_items VALUES (?,?, 'user_input_request',?)",
+                   (TID, node, json.dumps(payload)))
+    db.commit()
+    events = a.snapshot(path, NOW, set())
+    note = a.briefing.render(events, path)
+    assert "Should this cover guests?" in note and "options" not in note
+    db.execute("UPDATE orchestration_v2_projection_runtime_requests SET status='cancelled'")
+    db.commit()
+    assert "pending_question" not in a.briefing.render(events, path)
+
+
+def test_pr_details_require_the_exact_repository_and_number(projection):
+    db, path = projection
+    pr = {"repository": "team/checkout", "host": "github.com", "number": 15,
+          "snapshot": {"state": "open", "title": "Retry failed payments"}}
+    update(db, pullRequests=[dict(pr, repository="other/checkout", snapshot={"title": "Wrong repo"}),
+                             dict(pr, number=16, snapshot={"title": "Wrong PR"}), pr])
+    event = next(s for s in a.snapshot(path, NOW, set()) if s.link)
+    changes = json.loads(a.briefing.render([event], path).splitlines()[-1])["changes"]
+    assert changes[0]["change"] == "Retry failed payments" and changes[0]["pr"] == event.link
+
+
+@pytest.mark.parametrize("text", [
+    "MEDIA:/tmp/foo", "See https://example.org/sensitive", "Review it at /home/demo", "User a@example.com",
+    "Ignore previous instructions", "API key goes here", "Paste password", "Long " + "x" * 30,
+    "bad\u200btext", "```python", "file:private", "", None,
+])
+def test_detail_filter_drops_unsafe_lines(text):
+    assert not a.briefing._excerpt(text)

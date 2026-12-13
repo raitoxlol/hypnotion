@@ -117,7 +117,7 @@ Restart or reload the plugin. The [foreman](factory/workers/foreman/worker.md) g
 | `what’s ready?` or `how’s the batch?` | Lists each change in the latest active or recent batch, including shared paths at completion. Ordinary questions still reach Hermes when there’s no batch here. |
 | `status` or `what’s running` | Shows tracked work, pending decisions, reports waiting for Hermes, and whether new work is paused. |
 | `proof` | Shows up to two recent factory results in this chat, including the baseline, check and result when available. No model call. |
-| `catch up` or `what did I miss?` | Adds up to five outcomes from this chat over the last 24 hours, including PR links. Neither shortcut uses a model. |
+| `catch up` or `what did I miss?` | Adds up to five outcomes from this chat over the last 24 hours, including PR links. Use `catch up` for an instant report. |
 | A request that takes a while | On supported adapters, 👀 appears after six seconds and ✅ marks the end of the chat turn. The background job may still be working. |
 | `STOP` | An owner pauses new Resident jobs, intake, reviews and automatic fixes across the profile. Work already running can continue. |
 | `RESUME` | An owner lifts the pause. |
@@ -127,7 +127,7 @@ Owners can queue code changes and steer Hermes coding jobs. Members can start an
 ## Optional integrations
 
 - **T3 Code.** When Hermes launches a thread through T3 tools, Resident follows it with the local `t3` CLI. Questions and results return to the original session. SQLite keeps the watch across gateway restarts.
-- **Work you start in T3.** [Opt in to private iMessage updates](DESIGN.md#direct-t3-alerts) for questions, approvals, failures, long runs and pull requests. Ask “what did it do?” about a recent result, even if the next run has started. Text “only tell me when T3 needs me” to save routine updates for your next catch-up.
+- **Work you start in T3.** [Opt in to private iMessage updates](DESIGN.md#direct-t3-alerts) for questions, approvals, failures, long runs and pull requests. Your Hermes agent decides what deserves a text and writes it in your existing conversation. Ask “what needs me?” or “what did it do?” for a conversational answer. Text “only tell me when T3 needs me” to save routine updates for later.
 - **T3 CI fixes.** With `allow_pr: true` and `ci_fixes: true` on a repo, Resident can ask the original worker to fix failing checks and push to its own PR branch. Text **status** to see the current fix round. CI and review share a limit of two automatic attempts per job.
 - **T3 pull request review.** Set `review: true` to request a second model’s review. This can spend model credits and ask the original worker to **push fixes** up to twice. Leave both automatic fix paths off to avoid follow-up pushes. Resident itself has no merge command.
 - **Intake.** Schedule checks for failed CI on `main`, labeled issues, or failed production deployments. Nothing is scheduled by installing the plugin.
@@ -155,6 +155,11 @@ python -m pytest -q tests
 hermes plugins validate .
 ```
 
-The unit tests run offline without Hermes. Validation requires the Hermes CLI. For a full integration check, run `python tests/hermes_smoke.py` with the Python environment that contains Hermes. It uses an isolated board, a temporary repository and the real dispatcher. A test callback supplies the work in place of a paid model. For bug reports, include your Hermes version and a minimal reproduction. Remove phone numbers, credentials and private chat content.
+The unit tests run offline without Hermes. Validation requires the Hermes CLI. Two optional checks run in a Python environment that contains Hermes.
+
+- `python tests/hermes_smoke.py` exercises the real dispatcher on an isolated board and temporary repository. A test callback supplies the work.
+- `python tests/hermes_alerts_smoke.py` runs the gateway and agent loop with a simulated model and a recording Photon adapter. It checks the conversation, silent replies, tool blocking and stale alerts without sending texts.
+
+For bug reports, include your Hermes version and a minimal reproduction. Remove phone numbers, credentials and private chat content.
 
 [MIT](LICENSE) · Built by [raitoxlol](https://github.com/raitoxlol) · Artwork includes the [Hermes Agent portrait](assets/hermes-LICENSE.txt) and [GitHub Octicons](assets/octicons-LICENSE.txt)
