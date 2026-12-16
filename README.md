@@ -7,7 +7,7 @@
 
 **The rubber duck that texts back.** Hypnotion is an open-source plugin for [Hermes Agent](https://github.com/NousResearch/hermes-agent). Text your agent a task, change the plan with a follow-up and put your phone away. When a worker needs a decision or finishes, Hermes can text you first in the same conversation. Open jobs survive a gateway restart.
 
-[Install](#get-started) · [Upgrade from Resident](#moving-from-resident) · [Try the conversation](https://www.raitox.tech/hypnotion) · [Watch 60s](https://github.com/raitoxlol/hypnotion/releases/download/v1.0.0/Hypnotion.mp4) · [Watch 30s](https://github.com/raitoxlol/hypnotion/releases/download/v1.0.0/Hypnotion-X.mp4) · [Replay locally](#replay-the-demo)
+[Install](#get-started) · [Upgrade from Resident](#moving-from-resident) · [Try the conversation](https://www.raitox.tech/hypnotion) · [Watch 60s in 16:9](https://github.com/raitoxlol/hypnotion/releases/download/v1.0.0/Hypnotion-16x9.mp4) · [Watch 30s](https://github.com/raitoxlol/hypnotion/releases/download/v1.0.0/Hypnotion-X.mp4) · [Replay locally](#replay-the-demo)
 
 > **You, last night**  hey max, usual demo prep?
 >
@@ -19,7 +19,7 @@
 >
 > **Max, 7 AM**  Morning. Caught a demo bug. The fix is ready.
 
-The film illustrates a configured Hermes profile called Max. Three jobs run in parallel. By morning, the brief, an unsent team update and a fix for review are in the original chat. [Scheduled checks](DESIGN.md#intake-checks), pull requests and T3 Code review are opt-in. You choose what ships.
+The [captioned film](https://www.raitox.tech/hypnotion#film) illustrates a configured Hermes profile called Max. Three jobs run in parallel. By morning, the brief, an unsent team update and a fix for review are in the original chat. [Scheduled checks](DESIGN.md#intake-checks), pull requests and T3 Code review are opt-in. You choose what ships.
 
 **Already using T3 Code?** [Private updates](DESIGN.md#direct-t3-alerts) let your agent pass on a worker’s question, skip routine completions and answer “what did it do?” about the last result. Approvals stay in T3.
 
@@ -179,6 +179,6 @@ For bug reports, include your Hermes version and a minimal reproduction. Remove 
 
 ## Artwork
 
-Meet Duk, the crystal rubber duck with a chat bubble for a wing. [Download the full kit](https://github.com/raitoxlol/hypnotion/releases/download/v1.0.0/Hypnotion-Brand.zip) or use the [minimal 2D SVGs, wordmarks and icons](assets/README.md).
+Meet Duk, the crystal rubber duck with a chat bubble for a wing. [Download the full kit](https://github.com/raitoxlol/hypnotion/releases/download/v1.0.0/Hypnotion-Brand-Geist.zip) with the animated Blender scene and launch cards, or use the [minimal 2D SVGs, wordmarks and icons](assets/README.md).
 
 [MIT](LICENSE) · [Releases](https://github.com/raitoxlol/hypnotion/releases) · [Report a problem](https://github.com/raitoxlol/hypnotion/issues) · Built by [raitoxlol](https://github.com/raitoxlol)
