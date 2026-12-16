@@ -11,9 +11,10 @@ PLAYBOOKS = {
     "refactor": "Characterize current behavior with tests first. Repeat them and check callers for compatibility.",
     "performance": "Measure a representative workload before and after under identical conditions. Include units.",
 }
+EVIDENCE_MARKERS = ("HYPNOTION_EVIDENCE ", "RESIDENT_EVIDENCE ")
 RECEIPT = (
-    'End your reply with one plain line starting RESIDENT_EVIDENCE followed by a JSON object like\n'
-    'RESIDENT_EVIDENCE {"sha":"<full git rev-parse HEAD>","before":"<baseline>",'
+    'End your reply with one plain line starting HYPNOTION_EVIDENCE followed by a JSON object like\n'
+    'HYPNOTION_EVIDENCE {"sha":"<full git rev-parse HEAD>","before":"<baseline>",'
     '"check":"<actual command or steps>","after":"<observed result>","passed":true}\n'
     'Use short single-line values (max 200 characters each). Omit secrets. Set passed to true only if '
     'the acceptance criteria and relevant checks passed. If blocked, explain the gap instead.'
@@ -125,12 +126,11 @@ def load(directory, repo):
 
 def evidence(reply, sha, kind):
     """Check the worker's statement against the observed head. Never execute its contents."""
-    marker = "RESIDENT_EVIDENCE "
     line = reply.strip().splitlines()[-1] if reply.strip() else ""
-    if not line.startswith(marker):
+    if not line.startswith(EVIDENCE_MARKERS):
         return "missing evidence", ""
     try:
-        data = json.loads(line[len(marker):], object_pairs_hook=_unique)
+        data = json.loads(line.partition(" ")[2], object_pairs_hook=_unique)
         _fields(data, ("sha", "before", "check", "after", "passed"))
         for key in ("before", "check", "after"):
             value = data[key]

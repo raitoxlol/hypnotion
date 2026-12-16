@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from conftest import resident
+from conftest import hypnotion
 
 OWNER = "+12025550101"
 
@@ -29,13 +29,25 @@ def gateway(tmp_path, monkeypatch, request):
     )
     monkeypatch.setitem(sys.modules, "gateway.session_context", SimpleNamespace(
         get_session_env=env.get, bound_session_key=lambda: env.get("HERMES_SESSION_KEY")))
-    monkeypatch.setattr(resident, "_t3_show", lambda path: threads.get)
+    monkeypatch.setattr(hypnotion, "_t3_show", lambda path: threads.get)
+
+    def data_dir(name):
+        path = tmp_path / "plugin-data" / name
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    legacy = getattr(request, "param", None) == "upgrade"
+    if legacy:
+        (data_dir("resident") / "paused").write_text("STOP")
+        with sqlite3.connect(data_dir("resident") / "data.db") as db:
+            hypnotion.store.JobStore(db).add("old-card", "demo", "Prepared by v0.9")
+
     monkeypatch.setitem(sys.modules, "plugins.plugin_storage", SimpleNamespace(
-        plugin_data_dir=lambda name: tmp_path,
-        plugin_db=lambda *args: sqlite3.connect(":memory:", check_same_thread=False)))
+        plugin_data_dir=data_dir,
+        plugin_db=lambda name, file="data.db": sqlite3.connect(data_dir(name) / file, check_same_thread=False)))
     monkeypatch.setitem(sys.modules, "agent.memory_provider", SimpleNamespace(spawn_context_thread=None))
-    monkeypatch.setattr(resident, "_start_poller", lambda watch, path: pollers.append(watch))
-    resident.register(ctx)
+    monkeypatch.setattr(hypnotion, "_start_poller", lambda watch, path: pollers.append(watch))
+    hypnotion.register(ctx)
     source = SimpleNamespace(platform="photon", user_id=OWNER, chat_id="any;-;" + OWNER)
     replies = asyncio.Queue()
 
@@ -52,8 +64,66 @@ def gateway(tmp_path, monkeypatch, request):
         event = SimpleNamespace(source=source, text=text, message_id=None)
         return hooks["pre_gateway_dispatch"](gateway=runner, event=event)
 
-    return SimpleNamespace(fire=fire, runner=runner, src=source, replies=replies, pause=tmp_path / "paused",
+    path = data_dir("resident" if legacy else "hypnotion")
+    return SimpleNamespace(fire=fire, runner=runner, src=source, replies=replies, pause=path / "paused",
                            hooks=hooks, env=env, threads=threads, tools=tools, watch=pollers[0])
+
+
+@pytest.mark.parametrize("gateway", ["upgrade"], indirect=True)
+def test_upgrade_keeps_stop_and_uses_one_profile_directory(gateway, tmp_path):
+    legacy = gateway.pause.parent
+    assert gateway.pause.exists() and gateway.watch.engineering
+    assert json.loads((legacy / "intake.json").read_text())["label"] == "resident"
+    assert (legacy / "t3.db").exists()
+    assert not list((tmp_path / "plugin-data" / "hypnotion").iterdir())
+    gateway.env.update(HERMES_SESSION_PLATFORM="photon", HERMES_SESSION_ACTOR_ID=OWNER,
+                       HERMES_SESSION_CHAT_ID=gateway.src.chat_id,
+                       HERMES_SESSION_KEY=gateway.runner._session_key_for_source(gateway.src))
+    args = {"repo": "team/web", "goal": "Fix Safari login", "acceptance": "No redirect loop"}
+    assert "paused" in json.loads(gateway.tools["hypnotion_code"](args))["error"]
+    gateway.fire("RESUME")
+    assert not gateway.pause.exists()
+    assert json.loads(gateway.tools["hypnotion_code"](args))["status"] == "queued"
+    with sqlite3.connect(legacy / "data.db") as db:
+        assert hypnotion.store.JobStore(db).belongs_to("old-card", "demo")
+
+
+def test_upgrade_blocks_both_load_orders(monkeypatch):
+    config = {"plugins": {"enabled": ["resident", "hypnotion"]}}
+    monkeypatch.setitem(sys.modules, "hermes_cli.config", SimpleNamespace(load_config_readonly=lambda: config))
+    ctx = SimpleNamespace(has_plugin=lambda _: False)
+    assert hypnotion._resident_enabled(ctx)
+    config["plugins"]["disabled"] = ["resident"]
+    assert not hypnotion._resident_enabled(ctx)
+    ctx.has_plugin = lambda name: name == "resident"
+    assert hypnotion._resident_enabled(ctx)
+
+
+def test_upgrade_requires_the_roster_before_opening_existing_work(tmp_path, monkeypatch):
+    root = tmp_path / "plugin-data"
+    legacy = root / "resident"
+    legacy.mkdir(parents=True)
+    (legacy / "paused").write_text("STOP")
+    monkeypatch.setitem(sys.modules, "gateway.session_context", SimpleNamespace(get_session_env=None))
+    monkeypatch.setitem(sys.modules, "plugins.plugin_storage", SimpleNamespace(
+        plugin_data_dir=lambda name: root / name, plugin_db=None))
+    monkeypatch.setitem(sys.modules, "hermes_cli.config", SimpleNamespace(load_config_readonly=lambda: {}))
+    ctx = SimpleNamespace(get_config=lambda key, default: default)
+    with pytest.raises(RuntimeError, match="roster"):
+        hypnotion.register(ctx)
+    assert (legacy / "paused").read_text() == "STOP"
+    assert not (legacy / "intake.json").exists()
+
+
+def test_registered_tools_match_the_install_manifest(gateway):
+    import yaml
+    from conftest import ROOT
+
+    manifest = yaml.safe_load((ROOT / "plugin.yaml").read_text())
+    assert manifest["name"] == "hypnotion"
+    assert set(gateway.tools) == set(manifest["provides_tools"])
+    assert set(gateway.hooks) == set(manifest["provides_hooks"])
+    assert json.loads((gateway.pause.parent / "intake.json").read_text())["label"] == "hypnotion"
 
 
 def test_external_work_is_opt_in(gateway):
@@ -73,7 +143,7 @@ def test_private_attention_commands_and_follow_up(gateway):
         alerts.read = lambda path, at, exclude: excluded.append(exclude) or rows
         watch.poll_attention()
         tid = "11111111-2222-3333-4444-555555555555"
-        rows.append(resident.attention.Signal(tid, "q1", tid, "question", "Checkout", now[0]))
+        rows.append(hypnotion.attention.Signal(tid, "q1", tid, "question", "Checkout", now[0]))
         now[0] += 15
         watch.poll_attention()
         assert len(sent) == 1 and "Checkout" not in sent[0] and tid not in sent[0]
@@ -98,7 +168,7 @@ def test_private_attention_commands_and_follow_up(gateway):
                            HERMES_SESSION_CHAT_TYPE="dm", HERMES_SESSION_CHAT_ID=src.chat_id,
                            HERMES_SESSION_KEY=gateway.runner._session_key_for_source(src))
         private = gateway.hooks["pre_llm_call"](user_message=sent[0], turn_id="auto")["context"]
-        assert "Checkout" in private and "resident_code" not in private and tid not in private
+        assert "Checkout" in private and "hypnotion_code" not in private and tid not in private
         assert gateway.hooks["pre_tool_call"](turn_id="auto", tool_name="send_message")["action"] == "block"
         assert gateway.hooks["pre_tool_call"](turn_id="human", tool_name="terminal") is None
         assert not alerts.context("what happened?")
@@ -153,7 +223,7 @@ def test_conversational_batch_question_goes_to_the_agent_only_for_an_existing_ba
     assert "No active or recent" not in context() and gateway.fire("What’s ready?") is None
     args = {"changes": [{"repo": "team/web", "goal": goal, "acceptance": "Tests pass"}
                         for goal in ("Add retries", "Create a receipt")]}
-    assert json.loads(gateway.tools["resident_batch"](args))["status"] == "queued"
+    assert json.loads(gateway.tools["hypnotion_batch"](args))["status"] == "queued"
 
     async def run():
         assert gateway.fire("What’s ready?") is None
@@ -220,7 +290,7 @@ def test_follow_up_context_remembers_the_correct_coding_thread(gateway):
 
 def test_registered_code_tool_queues_only_from_owner_session(gateway):
     args = {"repo": "team/web", "goal": "Fix Safari login", "acceptance": "No redirect loop"}
-    code = gateway.tools["resident_code"]
+    code = gateway.tools["hypnotion_code"]
     gateway.env.update(HERMES_SESSION_PLATFORM="photon", HERMES_SESSION_ACTOR_ID=OWNER,
                        HERMES_SESSION_CHAT_ID=gateway.src.chat_id)
     assert "error" in json.loads(code(args))
@@ -260,14 +330,14 @@ def test_batch_tool_and_natural_shortcut_stay_in_the_right_chat(gateway):
         {"repo": "team/web", "goal": "Fix Safari", "acceptance": "No redirect loop"},
         {"repo": "team/web", "goal": "Fix CSV", "acceptance": "Preserve quoting"},
     ]}
-    submit = gateway.tools["resident_batch"]
+    submit = gateway.tools["hypnotion_batch"]
     gateway.env.update(HERMES_SESSION_PLATFORM="photon", HERMES_SESSION_ACTOR_ID="+12025550102",
                        HERMES_SESSION_CHAT_ID=gateway.src.chat_id,
                        HERMES_SESSION_KEY=gateway.runner._session_key_for_source(gateway.src))
     assert "error" in json.loads(submit(args))
     assert gateway.fire("What's ready?") is None
     gateway.env["HERMES_SESSION_ACTOR_ID"] = OWNER
-    assert "resident_batch" in gateway.hooks["pre_llm_call"]()["context"]
+    assert "hypnotion_batch" in gateway.hooks["pre_llm_call"]()["context"]
     assert json.loads(submit(args))["status"] == "queued"
 
     async def run():

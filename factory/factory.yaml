@@ -1,8 +1,8 @@
 schemaVersion: "0.1"
-name: resident
+name: hypnotion
 repositories:
   - owner: raitoxlol
-    name: resident
+    name: hypnotion
 workerDefaults:
   model: t3-project-default
 blueprint:

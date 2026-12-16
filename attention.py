@@ -1,4 +1,4 @@
-"""Owner-only T3 updates on Resident's existing gateway poll. No autonomous T3 actions."""
+"""Owner-only T3 updates on Hypnotion's existing gateway poll. No autonomous T3 actions."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -17,7 +17,7 @@ from .core import normalize_handle
 from .qol import is_batch
 from .t3_activity import BLOCKERS, DAY, INPUT, SUMMARY, Signal, snapshot
 
-logger = logging.getLogger("resident")
+logger = logging.getLogger("hypnotion")
 
 ALERT_LIMIT = 3
 CLAIM_SECONDS = 120
@@ -290,7 +290,7 @@ class Attention:
         try:
             accepted = self.wake(briefing.request(items[:ALERT_LIMIT], now, max(0, len(items) - ALERT_LIMIT)))
         except Exception:
-            logger.warning("resident: T3 agent turn was not accepted")
+            logger.warning("hypnotion: T3 agent turn was not accepted")
             accepted = False
         with self.lock, self.db:
             self.db.execute("BEGIN IMMEDIATE")
@@ -391,7 +391,7 @@ class Attention:
                 self.db.execute("UPDATE attention SET due=NULL, posted=NULL")
                 return "I’ll keep T3 quiet. You can still ask me what’s running."
             if paused:
-                return "T3 alerts are on. Resident is still paused."
+                return "T3 alerts are on. Hypnotion is still paused."
             return "I’ll text you about T3 blockers again." if blockers_only else "I’ll text you about T3 again."
 
         blockers_only = request == "blockers only"
@@ -404,7 +404,7 @@ class Attention:
                   else "I’ll include T3 completions and PR updates again.")
         if muted:
             return choice + " T3 is still muted."
-        return choice + (" Resident is still paused." if paused else "")
+        return choice + (" Hypnotion is still paused." if paused else "")
 
     def reply(self, request: str, paused: bool = False, managed=()) -> str:
         with self.lock, self.db:

@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from conftest import resident
+from conftest import hypnotion
 from test_engineering import PULL, REPO, REQUEST, World, eng
 
 DAY = 24 * 60 * 60
@@ -163,7 +163,7 @@ def test_real_git_file_overlap_between_local_and_reviewed_pr(tmp_path, monkeypat
         return subprocess.check_output(["git", "-C", str(path), *args], text=True).strip()
 
     git(repo, "init", "-q", "-b", "main")
-    git(repo, "config", "user.name", "Resident")
+    git(repo, "config", "user.name", "Hypnotion")
     git(repo, "config", "user.email", "demo@example.org")
     git(repo, "config", "commit.gpgsign", "false")
     git(repo, "commit", "-qm", "start", "--allow-empty")
@@ -206,7 +206,7 @@ def test_changed_review_head_and_missing_files_never_look_like_a_pass(tmp_path, 
     w.finish("t2")
     head = [PULL, "a" * 40, "CI passed"]
     monkeypatch.setattr(eng, "pull_request", lambda _: head)
-    monkeypatch.setattr(resident.batches, "changed_files", lambda *_: '["old.ts"]')
+    monkeypatch.setattr(hypnotion.batches, "changed_files", lambda *_: '["old.ts"]')
     monkeypatch.setattr(eng, "local_commit", lambda *_: "b" * 40)
     assert not w.watch.poll_once()
     head[1] = "c" * 40
@@ -219,8 +219,8 @@ def test_changed_review_head_and_missing_files_never_look_like_a_pass(tmp_path, 
 
 def test_paths_are_scoped_to_repo_and_never_interpreted_as_instructions():
     rows = [(1, "team/api", '["app.ts"]'), (2, "team/ui", '["app.ts"]')]
-    assert not resident.batches.file_note(rows)
-    assert not resident.batches.changed_files({"base": "main"}, {"worktreePath": "/invalid"}, "x")
-    assert not resident.batches.changed_files({"base": "main"}, {"worktreePath": "/invalid"}, "a"*40)
-    warnings = resident.batches.file_note([(i, "team/api", json.dumps(["x\nfoo", "y", "z", "a"])) for i in (1, 2, 3)])
+    assert not hypnotion.batches.file_note(rows)
+    assert not hypnotion.batches.changed_files({"base": "main"}, {"worktreePath": "/invalid"}, "x")
+    assert not hypnotion.batches.changed_files({"base": "main"}, {"worktreePath": "/invalid"}, "a"*40)
+    warnings = hypnotion.batches.file_note([(i, "team/api", json.dumps(["x\nfoo", "y", "z", "a"])) for i in (1, 2, 3)])
     assert "x foo" in warnings and "1 more" in warnings and "1, 2, 3" in warnings

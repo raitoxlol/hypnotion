@@ -17,7 +17,7 @@ WORK_STATE = """CASE
     ELSE state END"""
 
 RECAP = (
-    "[Resident: The changes in one request have finished. Send ONE short recap in your usual "
+    "[Hypnotion: The changes in one request have finished. Send ONE short recap in your usual "
     "voice, with each outcome and its PR link or local commit. Lead with blockers or shared "
     "files. Keep the differences between CI, review and a worker's own report clear. "
     "A shared path is a reason to inspect the changes together, not a proven conflict. "

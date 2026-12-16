@@ -23,7 +23,7 @@ def git(repo, *args):
 def run(tmp):
     home = tmp / "profile"
     (home / "plugins").mkdir(parents=True)
-    (home / "plugins/resident").symlink_to(ROOT, target_is_directory=True)
+    (home / "plugins/hypnotion").symlink_to(ROOT, target_is_directory=True)
     os.environ.update(HOME=str(tmp), HERMES_HOME=str(home), HERMES_KANBAN_HOME=str(home),
                       GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
     for variable in ["HERMES_KANBAN_DB", "HERMES_KANBAN_BOARD", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]:
@@ -36,11 +36,11 @@ def run(tmp):
     from tools.registry import registry
 
     assert kb.kanban_db_path(board="default") == home / "kanban.db"
-    assert plugin_data_dir("resident") == home / "plugin-data/resident"
+    assert plugin_data_dir("hypnotion") == home / "plugin-data/hypnotion"
     project = tmp / "Example project"
     project.mkdir()
     git(project, "init", "-q", "-b", "main")
-    git(project, "config", "user.name", "Resident test")
+    git(project, "config", "user.name", "Hypnotion test")
     git(project, "config", "user.email", "test@example.org")
     (project / ".gitignore").write_text(".worktrees/\n")
     git(project, "add", ".")
@@ -52,33 +52,33 @@ def run(tmp):
     settings = {"roster": {OWNER: "owner"}, "assignee": "default", "code_slots": 2,
                 "t3_bin": "/dev/null", "code_projects": {
                     "team/web": {"runner": "hermes", "base": "main", "project": str(project)}}}
-    config = {"plugins": {"enabled": ["resident"], "isolation": "in_process",
-                          "entries": {"resident": {"settings": settings, "allow_gateway_injection": True}}}}
+    config = {"plugins": {"enabled": ["hypnotion"], "isolation": "in_process",
+                          "entries": {"hypnotion": {"settings": settings, "allow_gateway_injection": True}}}}
     (home / "config.yaml").write_text(json.dumps(config))
 
     manager = PluginManager()
     assert manager.home_path == home
     manager.discover_and_load()
-    plugin = manager._plugins["resident"]
+    plugin = manager._plugins["hypnotion"]
     assert plugin.enabled and not plugin.error, plugin.error
     tools = {n: registry.get_entry(n, scope=manager.scope_key).handler for n in plugin.manifest.provides_tools}
-    package = sys.modules[tools["resident_batch"].__module__]
+    package = sys.modules[tools["hypnotion_batch"].__module__]
     assert Path(package.__file__).resolve().parent == ROOT
     print(f"Loaded {plugin.manifest.name} {plugin.manifest.version} · {len(tools)} tools")
     tasks = [{"goal": goal, "repo": "team/web", "acceptance": "One regression test."}
              for goal in ["Fix invites", "Add quick search", "Speed up projects"]]
     args = {"changes": tasks}
-    assert "error" in json.loads(tools["resident_batch"](args))
+    assert "error" in json.loads(tools["hypnotion_batch"](args))
     session = set_session_vars(platform="photon", user_id=OWNER, actor_id=OWNER, chat_id=OWNER, session_key=KEY)
     try:
-        assert json.loads(tools["resident_batch"](args))["status"] == "queued"
-        assert json.loads(tools["resident_batch"](args))["status"] == "already active"
+        assert json.loads(tools["hypnotion_batch"](args))["status"] == "queued"
+        assert json.loads(tools["hypnotion_batch"](args))["status"] == "already active"
 
         def no_t3(*args, **kwargs):
             raise AssertionError("Hermes mode must not call T3")
 
         sent = []
-        watch = package.T3Watch(plugin_db("resident", "t3.db"), no_t3,
+        watch = package.T3Watch(plugin_db("hypnotion", "t3.db"), no_t3,
                                 lambda key, text: sent.append((key, text)) or True, start_review=no_t3)
         watch.engineering = package.Engineering(
             watch, package.projects_from(settings["code_projects"]), 2, "/dev/null",
@@ -107,7 +107,7 @@ def run(tmp):
             watch.poll_once()
             assert len(sent) == 1 and "Include existing users?" in sent[0][1], sent
             reply = {"job": first, "message": "Yes, cover existing users too.", "resume": True}
-            assert json.loads(tools["resident_steer"](reply))["status"] == "resumed"
+            assert json.loads(tools["hypnotion_steer"](reply))["status"] == "resumed"
             assert "existing users" in kb.list_comments(conn, tid)[-1].body
             print("Forwarded a decision once and resumed the original card")
             branches = set()
@@ -149,5 +149,5 @@ def run(tmp):
 
 
 if __name__ == "__main__":
-    with TemporaryDirectory(prefix="resident-hermes-") as temp:
+    with TemporaryDirectory(prefix="hypnotion-hermes-") as temp:
         run(Path(temp).resolve())

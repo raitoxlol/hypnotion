@@ -1,4 +1,4 @@
-"""Private handoffs from Resident to the profile's own conversation."""
+"""Private handoffs from Hypnotion to the profile's own conversation."""
 from __future__ import annotations
 
 from contextlib import closing
@@ -11,10 +11,10 @@ import sqlite3
 from .t3_activity import Signal
 
 
-_MARKER = re.compile(r"\[Resident T3 ([0-9]{1,12}) ([0-9]{1,8}) ((?:[0-9a-f]{24} ){0,2}[0-9a-f]{24})\]")
+_MARKER = re.compile(r"\[Hypnotion T3 ([0-9]{1,12}) ([0-9]{1,8}) ((?:[0-9a-f]{24} ){0,2}[0-9a-f]{24})\]")
 SILENT = "[SILENT]"
 _REQUEST = (
-    "Private background event. For this turn only, use the current facts supplied by Resident. "
+    "Private background event. For this turn only, use the current facts supplied by Hypnotion. "
     "If there are none, reply with exactly [SILENT]. "
     "Do not repeat this note or use tools."
 )
@@ -38,10 +38,14 @@ def key(event: Signal) -> str:
 
 
 def request(events, now: float, more=0) -> str:
-    return f"[Resident T3 {int(now)} {more} {' '.join(key(s) for s in events)}] {_REQUEST}"
+    return f"[Hypnotion T3 {int(now)} {more} {' '.join(key(s) for s in events)}] {_REQUEST}"
 
 
 def parse(text):
+    # The gateway can still hold an opaque notification queued before the upgrade.
+    if isinstance(text, str) and "[Resident T3 " in text:
+        text = text.replace("[Resident T3 ", "[Hypnotion T3 ").replace(
+            _REQUEST.replace("Hypnotion", "Resident"), _REQUEST)
     match = _MARKER.search(text) if isinstance(text, str) else None
     if not match or _REQUEST not in text:
         return None

@@ -3,11 +3,11 @@ import sqlite3
 import time
 from types import SimpleNamespace
 
-from conftest import resident
+from conftest import hypnotion
 
-qol = resident.qol
-t3watch = resident.t3watch
-ux = resident.ux
+qol = hypnotion.qol
+t3watch = hypnotion.t3watch
+ux = hypnotion.ux
 
 CHAT = "any;-;+15550100001"
 

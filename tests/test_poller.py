@@ -1,7 +1,7 @@
 import threading
 import time
 
-from conftest import resident as pkg
+from conftest import hypnotion as pkg
 
 
 class Quiet:
@@ -90,3 +90,19 @@ def test_is_gateway_reads_the_hermes_process_kind(monkeypatch):
     assert not pkg._is_gateway()
     mod.current_process_kind = lambda: "gateway"
     assert pkg._is_gateway()
+
+
+def test_legacy_poller_is_stopped_only_for_the_same_profile(tmp_path):
+    stop = threading.Event()
+    old = threading.Thread(target=stop.wait, name="resident-t3-poller", daemon=True)
+    old.resident_stop = stop
+    old.resident_lock_path = tmp_path / "resident/poller.lock"
+    old.start()
+    try:
+        pkg._stop_running_pollers(tmp_path / "another/poller.lock")
+        assert not stop.is_set()
+        pkg._stop_running_pollers(old.resident_lock_path)
+        assert stop.is_set()
+    finally:
+        stop.set()
+        old.join(2)

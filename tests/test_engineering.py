@@ -5,9 +5,9 @@ import subprocess
 
 import pytest
 
-from conftest import resident
+from conftest import hypnotion
 
-eng = resident.engineering
+eng = hypnotion.engineering
 REPO = "team/web"
 REQUEST = {"repo": REPO, "goal": "Fix Safari login", "acceptance": "Redirect exactly once."}
 PULL = "https://github.com/team/web/pull/9"
@@ -20,7 +20,7 @@ class World:
         self.paused = False
         self.access = True
         self.conn = sqlite3.connect(db)
-        self.watch = resident.T3Watch(
+        self.watch = hypnotion.T3Watch(
             self.conn, self.threads.get, self.deliver, now=lambda: self.now, paused=lambda: self.paused,
             start_review=self.review if review else None)
         projects = eng.projects_from({REPO: {

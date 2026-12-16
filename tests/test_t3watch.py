@@ -1,9 +1,9 @@
 import json
 import sqlite3
 
-from conftest import resident
+from conftest import hypnotion
 
-t3watch = resident.t3watch
+t3watch = hypnotion.t3watch
 TID = "11111111-2222-3333-4444-555555555555"
 
 

@@ -1,12 +1,12 @@
-name: resident
-version: 0.9.0
+name: hypnotion
+version: 1.0.0
 description: "Keep Hermes working between texts. Track parallel jobs across restarts, steer workers from iMessage and let your agent decide which T3 updates deserve a text."
 provides_tools:
-  - resident_code
-  - resident_batch
-  - resident_background
-  - resident_steer
-  - resident_react
+  - hypnotion_code
+  - hypnotion_batch
+  - hypnotion_background
+  - hypnotion_steer
+  - hypnotion_react
 provides_hooks:
   - pre_llm_call
   - pre_tool_call
@@ -33,7 +33,7 @@ config_schema:
   code_slots:
     type: int
     default: 2
-    description: "Concurrent Resident engineering jobs per profile (1 through 8)."
+    description: "Concurrent Hypnotion engineering jobs per profile (1 through 8)."
   t3_bin:
     type: str
     default: ""
@@ -68,5 +68,5 @@ config_schema:
     description: "Allow the Vercel check to use the profile's Executor login if the local Vercel CLI login fails."
   issue_label:
     type: str
-    default: "resident"
+    default: "hypnotion"
     description: "Report open GitHub issues with this label."

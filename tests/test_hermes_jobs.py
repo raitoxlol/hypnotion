@@ -5,10 +5,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from conftest import resident
+from conftest import hypnotion
 from test_engineering import PULL, REPO, REQUEST, World, eng
 
-native = resident.hermes_jobs
+native = hypnotion.hermes_jobs
 PROJECT = {"runner": "hermes", "project": "/code/web", "base": "main", "allow_pr": True}
 
 
@@ -89,7 +89,7 @@ def test_unconfirmed_handoffs_and_missing_cards_are_never_relaunched(worker, mon
     w.watch.poll_once()
     w.card = None
     assert not w.watch.poll_once()
-    w.now += resident.t3watch.GIVE_UP_S + 1
+    w.now += hypnotion.t3watch.GIVE_UP_S + 1
     assert w.watch.poll_once() == 1
     assert "Hermes board" in w.sent[-1][1]
     monkeypatch.setattr(native, "start", lambda *_: None)
@@ -136,18 +136,39 @@ def test_question_retry_and_explicit_resumption_are_scoped(worker, monkeypatch):
 
 def test_board_identity_and_kind_checked_before_unblocking(monkeypatch):
     changes = []
-    task = SimpleNamespace(id="t_abc", status="blocked", block_kind="capability", created_by="resident",
-                           workspace_kind="worktree", branch_name="resident/abc", idempotency_key="resident:resident/abc")
+    task = SimpleNamespace(id="t_abc", status="blocked", block_kind="capability", created_by="hypnotion",
+                           workspace_kind="worktree", branch_name="hypnotion/abc", idempotency_key="hypnotion:hypnotion/abc")
     api = SimpleNamespace(get_task=lambda *_: task, add_comment=lambda *a: changes.append("comment"),
                           unblock_task=lambda *a: changes.append("resumed") or True)
     monkeypatch.setattr(native, "board", lambda _: contextlib.nullcontext((api, None)))
-    args = ("kanban:t_abc", {"board": "default", "branch": "resident/abc"}, "Yes")
+    args = ("kanban:t_abc", {"board": "default", "branch": "hypnotion/abc"}, "Yes")
     assert "error" in native.steer(*args, True)
     task.block_kind = "needs_input"
     task.created_by = "other"
     assert "error" in native.steer(*args, True) and not changes
-    task.created_by = "resident"
+    task.created_by = "hypnotion"
     assert native.steer(*args, False)["status"] == "comment added"
     assert changes == ["comment"]
     assert native.steer(*args, True)["status"] == "resumed"
     assert changes == ["comment", "comment", "resumed"]
+
+
+@pytest.mark.parametrize("creator", ["resident", "hypnotion"])
+def test_pre_upgrade_queue_preserves_kanban_identity(tmp_path, monkeypatch, creator):
+    (tmp_path / ".git").mkdir()
+    spec = dict(PROJECT, project=str(tmp_path), board="default", assignee="worker", branch=creator+"/abc")
+    task = SimpleNamespace()
+    def create(conn, **kwargs):
+        vars(task).update(kwargs)
+        return "abc"
+
+    api = SimpleNamespace(get_task=lambda *_: task, create_task=create)
+    monkeypatch.setattr(native, "board", lambda _: contextlib.nullcontext((api, None)))
+    monkeypatch.setattr(native, "_git", lambda _, op, *args: str(tmp_path) if "--show-toplevel" in args else "a"*40)
+    assert native.start(spec, "Fix", "Test it") == "kanban:abc"
+    assert task.created_by == creator
+    assert task.idempotency_key == creator + ":" + spec["branch"]
+    assert native._task(api, None, "kanban:abc", spec) is task
+    task.created_by = "hypnotion" if creator == "resident" else "resident"
+    task.idempotency_key = task.created_by + ":" + spec["branch"]
+    assert native._task(api, None, "kanban:abc", spec) is None

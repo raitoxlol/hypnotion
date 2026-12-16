@@ -1,11 +1,11 @@
 import json
 import sqlite3
 
-from conftest import resident
+from conftest import hypnotion
 
-core = resident.core
-res_mod = resident.resident
-store = resident.store
+core = hypnotion.core
+res_mod = hypnotion.hypnotion
+store = hypnotion.store
 
 OWNER, MEMBER = "+12025550101", "+15550100002"
 ROSTER = core.build_roster({"+1 (202) 555-0101": {"name": "Alex", "role": "owner"}, MEMBER: "member"})
@@ -25,7 +25,7 @@ class World:
                 return {"task": {"status": self.statuses.get(args["task_id"], "running")}}
             return {"ok": True}
 
-        self.r = res_mod.Resident(roster=ROSTER, platforms={"photon"}, assignee="worker",
+        self.r = res_mod.Hypnotion(roster=ROSTER, platforms={"photon"}, assignee="worker",
                                   jobs=store.JobStore(sqlite3.connect(":memory:")), call_tool=call_tool,
                                   session_env=lambda k: self.env.get(k, ""),
                                   wake=lambda card, s: self.wakes.append((card, s["chat_id"])))
@@ -49,7 +49,7 @@ def test_member_job_carries_deploy_gate():
     assert "awaiting owner approval to deploy" in w.calls[0][1]["body"]
 
 
-def test_stranger_cannot_start_jobs_on_resident_platform():
+def test_stranger_cannot_start_jobs_on_hypnotion_platform():
     w = World(actor="+19990000000")
     assert "roster" in json.loads(w.r.background({"goal": "x"}))["error"]
     assert w.calls == []

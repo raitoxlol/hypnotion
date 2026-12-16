@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Resident intake: print work worth waking the agent for, or print nothing.
+"""Hypnotion intake: print work worth waking the agent for, or print nothing.
 
 Runs as a heartbeat_library context_cmd: `python3 intake.py ci|issues|vercel`. Quiet by default.
 Each problem is reported once. When the same root cause comes back after a fix attempt it counts
 a strike; after MAX_ATTEMPTS failed attempts the key freezes and is reported once as FROZEN so the
-agent escalates instead of looping. While Resident is paused (STOP), nothing prints.
+agent escalates instead of looping. While Hypnotion is paused (STOP), nothing prints.
 
-State lives next to Resident's other data: <profile>/plugin-data/resident/intake.db.
+State lives next to Hypnotion's other data: <profile>/plugin-data/hypnotion/intake.db.
 """
 from __future__ import annotations
 
@@ -21,8 +21,23 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
+if __package__:
+    from .profile_data import data_namespace
+else:
+    from profile_data import data_namespace
+
 MAX_ATTEMPTS = 2
-DATA = Path(os.environ.get("RESIDENT_DATA") or Path(__file__).resolve().parents[2] / "plugin-data" / "resident")
+
+
+def intake_dir() -> Path:
+    override = os.environ.get("HYPNOTION_DATA") or os.environ.get("RESIDENT_DATA")
+    if override:
+        return Path(override)
+    root = Path(__file__).absolute().parents[2] / "plugin-data"
+    return root / data_namespace(root)
+
+
+DATA = intake_dir()
 
 
 # ---------- the dedup + loop guard, shared by every source ----------
@@ -186,7 +201,7 @@ def _executor_call(token: str, tool: str, arguments: dict):
 
     try:
         rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
-                           "clientInfo": {"name": "resident-intake", "version": "1"}}, 1)
+                           "clientInfo": {"name": "hypnotion-intake", "version": "1"}}, 1)
         rpc("notifications/initialized", {}, 0)
         res = rpc("tools/call", {"name": tool, "arguments": arguments}, 2) or {}
         return json.loads(res["result"]["content"][0]["text"])
@@ -286,7 +301,8 @@ def main(argv: list[str]) -> int:
     if source == "ci":
         out = ci(ledger, repos)
     elif source == "issues":
-        out = issues(ledger, repos, cfg.get("label") or "resident")
+        default_label = "resident" if DATA.name == "resident" else "hypnotion"
+        out = issues(ledger, repos, cfg.get("label") or default_label)
     elif source == "vercel":
         out = vercel(ledger)
     else:

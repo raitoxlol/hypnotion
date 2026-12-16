@@ -1,4 +1,4 @@
-"""STOP / RESUME: an owner's kill switch for everything Resident starts on its own.
+"""STOP / RESUME: an owner's kill switch for everything Hypnotion starts on its own.
 
 A file flag, so the out-of-process intake script sees it too. While paused: intake prints
 nothing, the ship loop starts no reviews or fix rounds, and the agent is told to interrupt the
@@ -42,7 +42,7 @@ class Pause:
     def context(self, running: Iterable[str]) -> str:
         if not self.paused:
             return ""
-        lines = ["Resident is PAUSED (an owner sent STOP): start no background or T3 work and no "
+        lines = ["Hypnotion is PAUSED (an owner sent STOP): start no background or T3 work and no "
                  "automatic follow-ups until an owner sends RESUME."]
         running = list(running)
         if running:

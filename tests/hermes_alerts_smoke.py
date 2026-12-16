@@ -30,11 +30,11 @@ ANSWERS = ["I’ll keep an eye on it.", "The checkout retries passed.", "[SILENT
 
 def fixture(home, profile):
     (profile / "plugins").mkdir(parents=True)
-    (profile / "plugins/resident").symlink_to(ROOT, target_is_directory=True)
+    (profile / "plugins/hypnotion").symlink_to(ROOT, target_is_directory=True)
     settings = {"platforms": ["photon"], "roster": {OWNER: "owner"},
                 "t3_activity_db": str(home / "activity.db"), "t3_alert_details": True}
     entry = {"settings": settings, "allow_gateway_injection": True}
-    plugins = {"enabled": ["resident"], "isolation": "in_process", "entries": {"resident": entry}}
+    plugins = {"enabled": ["hypnotion"], "isolation": "in_process", "entries": {"hypnotion": entry}}
     model = {"provider": "custom", "default": "fixture-chat", "api_key": "fixture",
              "base_url": "https://fixture.invalid/v1", "context_length": 65536}
     cfg = {"plugins": plugins, "model": model, "auxiliary": {"title_generation": {"enabled": False}},
@@ -89,8 +89,8 @@ def run(temp, scope):
         manager = get_plugin_manager()
         manager.discover_and_load()
         scope.callback(manager.unload)
-        assert manager._plugins["resident"].enabled
-        handler = registry.get_entry("resident_code", scope=manager.scope_key).handler
+        assert manager._plugins["hypnotion"].enabled
+        handler = registry.get_entry("hypnotion_code", scope=manager.scope_key).handler
         watch = getclosurevars(handler).nonlocals["watch"]
         alerts = watch.attention
         assert alerts and alerts.owner == OWNER and alerts.details

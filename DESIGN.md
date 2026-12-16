@@ -1,48 +1,58 @@
-# How Resident works
+# How Hypnotion works
 
-Resident keeps the connection between a chat and the work it started. Hermes owns the conversation, permissions, worker execution and model choice. Your profile’s `SOUL.md` controls tone and delegation preferences.
+Hypnotion keeps the connection between a chat and the work it started. Hermes owns the conversation, permissions, worker execution and model choice. Your profile’s `SOUL.md` controls tone and delegation preferences.
 
 ## Compatibility
 
-The public release was exercised with Hermes Agent `1.0.0+448.g8444758` on Linux. The plugin uses Python’s standard library and POSIX file locks. Native engineering uses the Hermes Kanban database and dispatcher interfaces tested on that build. The optional factory reader uses ruamel.yaml (included in the tested Hermes environment) or PyYAML 6. Native Windows is unsupported. The offline test suite covers Python 3.11 through 3.14.
+The public release was exercised with Hermes Agent `1.0.3+481.g3158e07` on Linux. The plugin uses Python’s standard library and POSIX file locks. Native engineering uses the Hermes Kanban database and dispatcher interfaces tested on that build. The optional factory reader uses ruamel.yaml (included in the tested Hermes environment) or PyYAML 6. Native Windows is unsupported. The offline test suite covers Python 3.11 through 3.14.
 
-Use a trusted profile with `plugins.isolation: in_process`. This is a profile-wide setting. Separate plugin hosts lack the live gateway object needed for status, automatic reactions and the engineering poller. Gateway authorization, session routing, process detection, Kanban and reaction handling depend on internal Hermes interfaces. `hermes plugins validate .` flags private APIs. Check these features after a Hermes upgrade. A managed worker in a separate process may lack access to the adapter for `resident_react`.
+Use a trusted profile with `plugins.isolation: in_process`. This is a profile-wide setting. Separate plugin hosts lack the live gateway object needed for status, automatic reactions and the engineering poller. Gateway authorization, session routing, process detection, Kanban and reaction handling depend on internal Hermes interfaces. `hermes plugins validate .` flags private APIs. Check these features after a Hermes upgrade. A managed worker in a separate process may lack access to the adapter for `hypnotion_react`.
 
 **Trust and storage**
 
-- Hermes authorizes inbound messages. Resident checks the sender against its roster for chat tools and shortcuts. A roster spans the configured platforms. Keep it to Photon unless you trust the same identities everywhere. Use DMs for private jobs. Kanban jobs are shared within a chat and thread. T3 delivery uses the exact gateway session key.
-- The roster controls Resident’s tools. It cannot restrict other Hermes tools, independently launched agents or repository permissions. Keep command approvals and branch protection appropriate for the work. An owner role is not a standing instruction to ship.
-- The profile’s `plugin-data/resident/` directory stores SQLite files, chat and thread identifiers, job titles, PR links, result excerpts, intake settings and the pause flag. Protect it like message history. Hermes also stores Kanban tasks and session history separately. Uninstalling the plugin can leave data behind.
-- Resident adds no analytics. Chat text, job descriptions and results can reach providers already configured in Hermes and T3. T3 review mode sends the PR link and title to another model. Factory reviews also include the commit, acceptance criteria and worker evidence. Intake uses local logins as described below.
+- Hermes authorizes inbound messages. Hypnotion checks the sender against its roster for chat tools and shortcuts. A roster spans the configured platforms. Keep it to Photon unless you trust the same identities everywhere. Use DMs for private jobs. Kanban jobs are shared within a chat and thread. T3 delivery uses the exact gateway session key.
+- The roster controls Hypnotion’s tools. It cannot restrict other Hermes tools, independently launched agents or repository permissions. Keep command approvals and branch protection appropriate for the work. An owner role is not a standing instruction to ship.
+- The profile’s `plugin-data/hypnotion/` directory stores SQLite files, chat and thread identifiers, job titles, PR links, result excerpts, intake settings and the pause flag. Protect it like message history. Hermes also stores Kanban tasks and session history separately. Uninstalling the plugin can leave data behind.
+- Hypnotion adds no analytics. Chat text, job descriptions and results can reach providers already configured in Hermes and T3. T3 review mode sends the PR link and title to another model. Factory reviews also include the commit, acceptance criteria and worker evidence. Intake uses local logins as described below.
+
+## Upgrading a Resident profile
+
+Use the [one-time upgrade steps](README.md#moving-from-resident) before switching plugins. Stop the old gateway and any scheduled intake checks while switching. Keep a backup of the complete profile data directory, including any SQLite sidecar files. Leave the old plugin disabled. Do not run the two gateways on the same state.
+
+- New profiles use `plugin-data/hypnotion/`. An existing profile with state in `plugin-data/resident/` continues using that directory. This includes the STOP flag, all four databases, intake settings and the poller lock. The gateway and the standalone intake command use the same selection rule. Empty directories are ignored.
+- If both directories contain state, startup stops. Back up both while the gateway is stopped. Identify the live store, move the other outside `plugin-data/` and restart. Do not mix individual database files. Check `status` and `catch up` in the original chat.
+- Keep your existing project keys for active work. Branches and Kanban cards created under `resident/` retain their identity. New requests use `hypnotion/`. The evidence reader accepts both the old and new markers, with the same commit and test checks.
+- The default issue label on an existing store remains `resident`. Set `issue_label` explicitly to change it. Update scheduled commands to the new install path. A standalone check can use `HYPNOTION_DATA` to point to the profile’s data directory. The former `RESIDENT_DATA` variable remains a fallback.
+- To roll back, stop the gateway and disable Hypnotion before restoring the old plugin, settings and matching backup. Check for work started since that backup before requeuing anything.
 
 ## Engineering queue
 
-For one change Hermes calls `resident_code` with a configured `repo`, `goal`, observable `acceptance` criteria, optional `playbook` and optional boolean `pr`. For 2–8 independent changes from one message, it calls `resident_batch` with a `changes` array of those objects. The model selects tools. Keep edits that depend on each other in one job.
+For one change Hermes calls `hypnotion_code` with a configured `repo`, `goal`, observable `acceptance` criteria, optional `playbook` and optional boolean `pr`. For 2–8 independent changes from one message, it calls `hypnotion_batch` with a `changes` array of those objects. The model selects tools. Keep edits that depend on each other in one job.
 
-1. **Admit the request.** Resident checks the chat, roster owner, pause flag, repo, PR policy and blueprint for every item. A duplicate within the list, a bad item or a matching active job prevents the entire submission. The duplicate key covers session, repository, whitespace-normalized goal and delivery mode. Changing just the acceptance criteria does not update an existing job. Admission happens in one SQLite transaction. Workers can still fail independently after admission.
-2. **Start the workers.** The gateway checks permissions and project settings again. Each job gets a unique `resident/…` branch. Set `code_slots` from 1 to 8, default 2, across this profile’s engineering queue. Jobs awaiting input, checks or review occupy a slot. The underlying worker system may impose lower limits. Keep the local base current.
-3. **Verify delivery.** For local work, Git must show the assigned branch and a commit beyond its base. Native and factory jobs also need a clean worktree and nonempty diff. For PRs, Resident uses `gh` to find an open, same-repository GitHub PR with the exact head branch and base. It waits up to 15 minutes for pending or absent checks. A passing result needs at least one success and no failed or unfinished checks. Drafts stay out of automatic review. Workers report their own test results.
-4. **Report back.** Decisions surface while work continues. A finished item releases its slot immediately. Resident saves each result, then queues one reporting turn when the last item finishes. The turn includes verified delivery states, PR links and short excerpts of the worker reports. The final wording and message bubbles depend on your agent and adapter. This is a historical snapshot. Recheck each PR before merging.
+1. **Admit the request.** Hypnotion checks the chat, roster owner, pause flag, repo, PR policy and blueprint for every item. A duplicate within the list, a bad item or a matching active job prevents the entire submission. The duplicate key covers session, repository, whitespace-normalized goal and delivery mode. Changing just the acceptance criteria does not update an existing job. Admission happens in one SQLite transaction. Workers can still fail independently after admission.
+2. **Start the workers.** The gateway checks permissions and project settings again. Each job gets a unique `hypnotion/…` branch. Set `code_slots` from 1 to 8, default 2, across this profile’s engineering queue. Jobs awaiting input, checks or review occupy a slot. The underlying worker system may impose lower limits. Keep the local base current.
+3. **Verify delivery.** For local work, Git must show the assigned branch and a commit beyond its base. Native and factory jobs also need a clean worktree and nonempty diff. For PRs, Hypnotion uses `gh` to find an open, same-repository GitHub PR with the exact head branch and base. It waits up to 15 minutes for pending or absent checks. A passing result needs at least one success and no failed or unfinished checks. Drafts stay out of automatic review. Workers report their own test results.
+4. **Report back.** Decisions surface while work continues. A finished item releases its slot immediately. Hypnotion saves each result, then queues one reporting turn when the last item finishes. The turn includes verified delivery states, PR links and short excerpts of the worker reports. The final wording and message bubbles depend on your agent and adapter. This is a historical snapshot. Recheck each PR before merging.
 
-Ask **what’s ready?** in the same conversation for the newest active or recently completed batch in submission order. It includes entries that are still waiting to start. Without a matching batch, the question goes to Hermes as usual. Resident keeps partial batches until they finish and keeps an undelivered recap until Hermes accepts it. Closed batches become eligible for cleanup 24 hours after the last result.
+Ask **what’s ready?** in the same conversation for the newest active or recently completed batch in submission order. It includes entries that are still waiting to start. Without a matching batch, the question goes to Hermes as usual. Hypnotion keeps partial batches until they finish and keeps an undelivered recap until Hermes accepts it. Closed batches become eligible for cleanup 24 hours after the last result.
 
-**Shared files.** Resident compares verified commits in the same repository against the configured local base using `git diff --name-only` from the merge base. It counts both sides of renames. It flags up to three shared paths per repo and counts the remainder. Unavailable diffs, non-UTF-8 paths and lists over 512 files or 128 KiB are reported as incomplete. This check is advisory. It does not attempt a merge or run the branches together. Different local and remote base tips can affect the comparison. The full lists and detail excerpts are dropped when the recap is assembled. Shared filenames and the queued message can remain in the profile database.
+**Shared files.** Hypnotion compares verified commits in the same repository against the configured local base using `git diff --name-only` from the merge base. It counts both sides of renames. It flags up to three shared paths per repo and counts the remainder. Unavailable diffs, non-UTF-8 paths and lists over 512 files or 128 KiB are reported as incomplete. This check is advisory. It does not attempt a merge or run the branches together. Different local and remote base tips can affect the comparison. The full lists and detail excerpts are dropped when the recap is assembled. Shared filenames and the queued message can remain in the profile database.
 
 ### Hermes workers
 
-Set `runner: hermes` on each native project. Use the absolute path of a primary, non-bare Git checkout as `project` and an existing local branch as `base`. Resident creates a new branch at that base without switching the checkout. The Hermes dispatcher materializes its own worktree in `.worktrees/` under the repo. Ignore that directory in the project if it is not already ignored. Hermes controls worker limits, cleanup and retries. A ready card may wait if the dispatcher is off or the assignee is at capacity.
+Set `runner: hermes` on each native project. Use the absolute path of a primary, non-bare Git checkout as `project` and an existing local branch as `base`. Hypnotion creates a new branch at that base without switching the checkout. The Hermes dispatcher materializes its own worktree in `.worktrees/` under the repo. Ignore that directory in the project if it is not already ignored. Hermes controls worker limits, cleanup and retries. A ready card may wait if the dispatcher is off or the assignee is at capacity.
 
 Use the profile’s `assignee` setting to select an existing worker. It falls back to `kanban.default_assignee`, then `default`. The worker uses the selected profile’s permissions, tools, provider and model. It receives the job brief and comments. It does not inherit the whole originating conversation. The repo’s optional `board` field selects an existing Kanban board by slug, default `default`. Hermes boards can be shared across profiles. Anyone with board access may see or alter the work. The task brief, comments, results and logs follow Kanban’s own retention.
 
-Hermes can call `resident_steer` to add the owner’s follow-up to an active native coding card in the same session. It can pass `resume: true` with an answer when the worker is blocked for input. A plain comment never releases the card. Other blocks, triage and manual review return to chat for attention on the board. Native PRs get GitHub check reporting. T3 automatic repairs and independent T3 reviews are specific to the T3 runner. Setting `ci_fixes: true` on a native repo is a configuration error.
+Hermes can call `hypnotion_steer` to add the owner’s follow-up to an active native coding card in the same session. It can pass `resume: true` with an answer when the worker is blocked for input. A plain comment never releases the card. Other blocks, triage and manual review return to chat for attention on the board. Native PRs get GitHub check reporting. T3 automatic repairs and independent T3 reviews are specific to the T3 runner. Setting `ci_fixes: true` on a native repo is a configuration error.
 
 ### T3 workers
 
-`runner: t3` is the default for compatibility. Use an authenticated local `t3` CLI with `thread start --worktree --branch`, Git and an existing T3 project ID or path. Configure T3 tools in Hermes to steer live threads. T3 worktrees stay available for inspection. When automatic review is enabled, Resident rechecks the PR head and checks before using the verdict.
+`runner: t3` is the default for compatibility. Use an authenticated local `t3` CLI with `thread start --worktree --branch`, Git and an existing T3 project ID or path. Configure T3 tools in Hermes to steer live threads. T3 worktrees stay available for inspection. When automatic review is enabled, Hypnotion rechecks the PR head and checks before using the verdict.
 
-`STOP` holds Resident’s queue for both runners. `RESUME` releases it. A job already handed to Kanban or T3 follows that system’s execution rules, even if the worker has yet to start. A crash during an uncertain launch produces a blocker after five minutes. Check the Kanban board or T3 project and any newly created branch before resubmitting. Resident never switches runners to retry. Queued requests store the goal, acceptance criteria, sender and project details locally. Running jobs retain the fields needed for verification, routing and any configured repair or evidence checks.
+`STOP` holds Hypnotion’s queue for both runners. `RESUME` releases it. A job already handed to Kanban or T3 follows that system’s execution rules, even if the worker has yet to start. A crash during an uncertain launch produces a blocker after five minutes. Check the Kanban board or T3 project and any newly created branch before resubmitting. Hypnotion never switches runners to retry. Queued requests store the goal, acceptance criteria, sender and project details locally. Running jobs retain the fields needed for verification, routing and any configured repair or evidence checks.
 
-**Automatic CI fixes.** Set `allow_pr: true` and `ci_fixes: true` on a project before queueing a PR. Review is optional. For a failure or error, Resident verifies the project settings, PR and local branch commit before sending the PR URL and failing SHA to the original worker. Drafts, cancellations, timeouts and checks requiring approval do not trigger fixes. The worker is asked to inspect the logs, test the change and push to its own branch. This uses model credits and the worker’s Git credentials. Resident checks the result again before reporting or starting a review.
+**Automatic CI fixes.** Set `allow_pr: true` and `ci_fixes: true` on a project before queueing a PR. Review is optional. For a failure or error, Hypnotion verifies the project settings, PR and local branch commit before sending the PR URL and failing SHA to the original worker. Drafts, cancellations, timeouts and checks requiring approval do not trigger fixes. The worker is asked to inspect the logs, test the change and push to its own branch. This uses model credits and the worker’s Git credentials. Hypnotion checks the result again before reporting or starting a review.
 
 CI and review share two automatic attempts per job. A repeat failure at the same commit goes back to chat. The gateway records each attempt before sending it. If the send is uncertain, check T3 before resubmitting. `STOP` prevents new attempts and allows running workers to finish.
 
@@ -55,13 +65,13 @@ Each project may point `factory` at an absolute directory trusted by the gateway
 The [included example](factory/factory.yaml) targets this repository. It follows [Open Factory Spec 0.1](https://github.com/warpdotdev/open-factory-spec/blob/a2e08ab586c0c962b19a74cec89781c8bd6f88fa/SPEC.md) with the following runtime limits.
 
 - Declare one exact repository and `workerDefaults.model: t3-project-default`. T3 chooses the actual model. Use a single `workers/foreman/worker.md` with only `workerRole: foreman` in its frontmatter.
-- List 1–16 stages with lowercase identifiers, inline prompts, the same foreman and one unconditional `to` per stage. Resident follows the edges from `start.to` through `end` and includes the resulting instructions in one worker brief. The worker handles intermediate stages. Resident checks the final handoff. There is no stage-by-stage scheduler.
+- List 1–16 stages with lowercase identifiers, inline prompts, the same foreman and one unconditional `to` per stage. Hypnotion follows the edges from `start.to` through `end` and includes the resulting instructions in one worker brief. The worker handles intermediate stages. Hypnotion checks the final handoff. There is no stage-by-stage scheduler.
 - The adapter rejects unsupported controls such as gates, nested stages, alternate workers, runners and network policies. Use the example as a template. Both input files must be ordinary files of at most 32 KiB each. The loader rejects duplicate keys and symlinked inputs.
 - The queue stores the compiled instructions and checks them again before launch. An unavailable or changed workflow blocks launch. Running jobs retain their playbook and acceptance criteria through review. The gateway drops the instructions after launch and clears the remaining job payload at completion.
 
 ### Verification
 
-Hermes can pass `playbook` to `resident_code`. Otherwise Resident infers it from the goal and defaults to feature. These are short, built-in instructions inspired by [pstack’s task playbooks](https://github.com/cursor/plugins/tree/main/pstack). No third-party skill installation or extra model call is required.
+Hermes can pass `playbook` to `hypnotion_code`. Otherwise Hypnotion infers it from the goal and defaults to feature. These are short, built-in instructions inspired by [pstack’s task playbooks](https://github.com/cursor/plugins/tree/main/pstack). No third-party skill installation or extra model call is required.
 
 | Playbook | Evidence requested |
 | --- | --- |
@@ -73,10 +83,10 @@ Hermes can pass `playbook` to `resident_code`. Otherwise Resident infers it from
 With a factory configured, the worker ends its reply with one line such as
 
 ```text
-RESIDENT_EVIDENCE {"sha":"<full commit ID>","before":"302 loop","check":"pytest tests/test_login.py","after":"one redirect","passed":true}
+HYPNOTION_EVIDENCE {"sha":"<full commit ID>","before":"302 loop","check":"pytest tests/test_login.py","after":"one redirect","passed":true}
 ```
 
-Resident checks the structure, a boolean passing result, and the full commit ID against Git or GitHub. Local work also needs a clean worktree and a nonempty diff from the merge base. This checks attribution and completeness of the fields. The worker is responsible for the truth and relevance of its observations. Resident never runs a command from this line. The gate applies to reporting and optional review. A worker with PR permission can already have pushed by this point. Fix rounds require fresh evidence. A reviewer receives the criteria and is asked to test independently.
+Hypnotion checks the structure, a boolean passing result, and the full commit ID against Git or GitHub. Local work also needs a clean worktree and a nonempty diff from the merge base. This checks attribution and completeness of the fields. The worker is responsible for the truth and relevance of its observations. Hypnotion never runs a command from this line. The gate applies to reporting and optional review. A worker with PR permission can already have pushed by this point. Fix rounds require fresh evidence. A reviewer receives the criteria and is asked to test independently.
 
 Text **proof** to see the latest two completed factory reports with evidence or a gap from the last 24 hours in this session. A later change to a PR can invalidate an earlier result. Reports are historical snapshots. Keep credentials and private data out of observations. Members of the same group chat can read the result. As with other reports, undelivered notes can remain on disk beyond a day until Hermes accepts them.
 
@@ -84,25 +94,25 @@ Text **proof** to see the latest two completed factory reports with evidence or 
 
 ### General background work with Hermes Kanban
 
-1. The agent calls `resident_background` with a goal and optional details. Resident creates a blocked Kanban task, records the chat and asks Hermes to set a `wake` subscription.
-2. Resident releases the task. If the switch fails, the board’s normal subscription is the fallback. The gateway’s Kanban dispatcher needs to be running and the assigned profile needs model access.
-3. `resident_steer` adds a comment to a job from the same chat and thread. On a new turn, Resident refreshes up to five open Kanban entries and supplies them as context. A wake on completion lets the agent summarize the result.
+1. The agent calls `hypnotion_background` with a goal and optional details. Hypnotion creates a blocked Kanban task, records the chat and asks Hermes to set a `wake` subscription.
+2. Hypnotion releases the task. If the switch fails, the board’s normal subscription is the fallback. The gateway’s Kanban dispatcher needs to be running and the assigned profile needs model access.
+3. `hypnotion_steer` adds a comment to a job from the same chat and thread. On a new turn, Hypnotion refreshes up to five open Kanban entries and supplies them as context. A wake on completion lets the agent summarize the result.
 
 ### Engineering results and T3 Code
 
-For T3 jobs, configure T3 tools in Hermes and sign the gateway’s local `t3` CLI into the same environment. Resident observes launch, delegate, create and send calls, including Executor’s T3 app. It does not start a coding worker on installation.
+For T3 jobs, configure T3 tools in Hermes and sign the gateway’s local `t3` CLI into the same environment. Hypnotion observes launch, delegate, create and send calls, including Executor’s T3 app. It does not start a coding worker on installation.
 
-One gateway poller per profile checks open threads roughly every 15 seconds. An open question is visible in `status` even while its delivery is pending. Resident retries the question until Hermes accepts it or the question clears. On a roster member’s next turn, up to eight active engineering jobs from this session appear in the model context. Private thread IDs stay out of the shortcut replies.
+One gateway poller per profile checks open threads roughly every 15 seconds. An open question is visible in `status` even while its delivery is pending. Hypnotion retries the question until Hermes accepts it or the question clears. On a roster member’s next turn, up to eight active engineering jobs from this session appear in the model context. Private thread IDs stay out of the shortcut replies.
 
 When work ends, one SQLite transaction closes the watch and saves a report. If Hermes is unavailable, the next poll retries that saved report before inspecting live threads. A retry never needs to reread the thread or launch another review. Each attempt holds a five-minute claim so other pollers can recover from a crash. A crash after acceptance but before recording it can still cause a duplicate. Acceptance means Hermes queued a turn. Photon delivery and read receipts are separate.
 
-Resident clears the queued text on acceptance. Pending reports persist across restarts until accepted. The poller removes accepted individual summaries older than 24 hours. A batch expires as a unit. It records expired watches after 15 minutes without a run or 24 hours without thread data. Engineering queue jobs report a blocker. Other watches expire quietly. Text `catch up` for recent outcomes across T3 and Kanban, newest first. Kanban uses the board’s completion time when available and otherwise the time Resident observed completion. Existing undated history is excluded. The recap displays titles, states and PR links only.
+Hypnotion clears the queued text on acceptance. Pending reports persist across restarts until accepted. The poller removes accepted individual summaries older than 24 hours. A batch expires as a unit. It records expired watches after 15 minutes without a run or 24 hours without thread data. Engineering queue jobs report a blocker. Other watches expire quietly. Text `catch up` for recent outcomes across T3 and Kanban, newest first. Kanban uses the board’s completion time when available and otherwise the time Hypnotion observed completion. Existing undated history is excluded. The recap displays titles, states and PR links only.
 
 With review enabled, an externally launched T3 job with a linked PR starts a reviewer in the same T3 project. Claude workers use Codex with `gpt-6.2-sol`. Other workers use `claudeAgent` with `claude-opus-5-5`. You need access to those providers for that path. A final `VERDICT: fix: …` can send changes back to the original worker for up to two rounds. A final `VERDICT: ship` prompts the chat agent to ask the owner. An unavailable or interrupted review is reported as unreviewed. Check the PR and its CI before approving.
 
 ### Direct T3 alerts
 
-You can follow work you start in the T3 web or mobile app, including projects outside your coding queue. This is off by default. For a local T3 v2 installation, put these settings under `plugins.entries.resident.settings` in the Hermes profile that handles your iMessages.
+You can follow work you start in the T3 web or mobile app, including projects outside your coding queue. This is off by default. For a local T3 v2 installation, put these settings under `plugins.entries.hypnotion.settings` in the Hermes profile that handles your iMessages.
 
 ```yaml
 t3_activity_db: ~/.t3/userdata/statev2.sqlite
@@ -112,32 +122,32 @@ t3_alert_details: false
 
 Use one owner in the roster. Enable Photon and gateway injection. The owner's phone number must match the Photon home channel and appear explicitly in the Photon sender allowlist. Quiet hours use the profile's timezone. Omit the hours for round-the-clock updates. Remove `t3_activity_db` and reload to disable this integration.
 
-Resident's gateway poller reads local T3 metadata in read-only mode roughly every 15 seconds. It looks at project and thread names, run times, request types and GitHub PR metadata. It skips child agents, archived, settled and snoozed work, and jobs Resident is already reporting. A T3 schema change can interrupt these alerts. The original coding queue continues independently.
+Hypnotion's gateway poller reads local T3 metadata in read-only mode roughly every 15 seconds. It looks at project and thread names, run times, request types and GitHub PR metadata. It skips child agents, archived, settled and snoozed work, and jobs Hypnotion is already reporting. A T3 schema change can interrupt these alerts. The original coding queue continues independently.
 
-The first scan stays quiet. A question or approval can alert on the next scan. Failed runs, conflicts and failing checks get a short delay for retries. Unread completions qualify after at least two minutes of work. Routine updates wait 75 seconds and are spaced at least three minutes apart. Resident groups simultaneous changes, favors PR outcomes over duplicate run completions and drops superseded events, including overnight. A completed run says nothing about deployment.
+The first scan stays quiet. A question or approval can alert on the next scan. Failed runs, conflicts and failing checks get a short delay for retries. Unread completions qualify after at least two minutes of work. Routine updates wait 75 seconds and are spaced at least three minutes apart. Hypnotion groups simultaneous changes, favors PR outcomes over duplicate run completions and drops superseded events, including overnight. A completed run says nothing about deployment.
 
-For each group, Resident asks Hermes to start a private turn in the owner's Photon DM. It queues opaque references and checks the events again before inference. A stale or muted group is dropped. Hermes sees up to three current items, decides whether to interrupt and writes the text in the profile's usual voice. It can stay silent. These turns can cost model credits even when no text is sent. Resident blocks tools on the notification turn. Approvals stay in T3.
+For each group, Hypnotion asks Hermes to start a private turn in the owner's Photon DM. It queues opaque references and checks the events again before inference. A stale or muted group is dropped. Hermes sees up to three current items, decides whether to interrupt and writes the text in the profile's usual voice. It can stay silent. These turns can cost model credits even when no text is sent. Hypnotion blocks tools on the notification turn. Approvals stay in T3.
 
 By default the model receives only the work label, event type, and any relevant PR link. With `t3_alert_details: true`, it can also receive a filtered opening line from the matching run's last non-streaming assistant message (up to 360 characters), the first pending question (220), or the linked PR title (120). This optional lookup skips user messages, tool output and command bodies. The filter cannot guarantee removal of sensitive information. Enable it only if the profile's model and conversation history are suitable for that content.
 
-`attention.db` in the profile's Resident data directory holds display labels, thread and event IDs, PR links, retry state and preferences. If the gateway refuses a handoff, Resident backs off and retries while the event is current. Acceptance starts the cooldown. It does not prove delivery. There is no direct-send fallback. A crash between scheduling and recording acceptance can cause a duplicate.
+`attention.db` in the profile's Hypnotion data directory holds display labels, thread and event IDs, PR links, retry state and preferences. If the gateway refuses a handoff, Hypnotion backs off and retries while the event is current. Acceptance starts the cooldown. It does not prove delivery. There is no direct-send fallback. A crash between scheduling and recording acceptance can cause a duplicate.
 
-Ask “what needs me?” or “what did I miss?” in the owner's direct chat. Hermes answers using the current status, including Resident jobs where relevant. The literal shortcuts `status`, `T3 status` and `catch up` still read local state without inference. “Mute T3” keeps these lookups available. “Unmute T3” resumes new alerts. The existing `STOP` control also pauses direct alerts.
+Ask “what needs me?” or “what did I miss?” in the owner's direct chat. Hermes answers using the current status, including Hypnotion jobs where relevant. The literal shortcuts `status`, `T3 status` and `catch up` still read local state without inference. “Mute T3” keeps these lookups available. “Unmute T3” resumes new alerts. The existing `STOP` control also pauses direct alerts.
 
 Text “only tell me when T3 needs me” to get questions, approvals, failures, review problems and conflicts. Completions and routine PR changes stay available on demand. “Tell me when T3 finishes too” restores the usual mix. This choice survives restarts. Switching preferences neither unmutes alerts nor replays a backlog.
 
-Ask “what did it do?” after a completion. For up to an hour, Resident can give Hermes a reference to the last reported result for each thread in the most recent group that produced a reply. A silent turn leaves those references alone. Questions and PR updates on the same thread preserve that result until its original expiry. The next scan drops references when the thread leaves the visible set. An unrelated alert replaces them. The poller stores no answer text. On a related owner follow-up, Hermes can look up the final answer by run ID using the local T3 CLI. If a newer run is underway, its progress is separate from the earlier result. This requires the CLI to point at the same T3 environment and the result to be available there.
+Ask “what did it do?” after a completion. For up to an hour, Hypnotion can give Hermes a reference to the last reported result for each thread in the most recent group that produced a reply. A silent turn leaves those references alone. Questions and PR updates on the same thread preserve that result until its original expiry. The next scan drops references when the thread leaves the visible set. An unrelated alert replaces them. The poller stores no answer text. On a related owner follow-up, Hermes can look up the final answer by run ID using the local T3 CLI. If a newer run is underway, its progress is separate from the earlier result. This requires the CLI to point at the same T3 environment and the result to be available there.
 
 ## Optional settings
 
-Add these keys under `plugins.entries.resident.settings` as needed. All are optional.
+Add these keys under `plugins.entries.hypnotion.settings` as needed. All are optional.
 
 ```yaml
 assignee: worker           # existing Kanban worker profile, defaults to kanban.default_assignee
 t3_bin: /absolute/path/to/t3
 review: false
 repos: [example/project]
-issue_label: resident
+issue_label: hypnotion
 discover_repos: false
 executor_fallback: false
 ```
@@ -149,9 +159,9 @@ For double texts, set `display.busy_input_mode: steer` and `display.busy_steer_a
 After the plugin has loaded, run the desired command from a heartbeat or scheduler with the same profile and credentials. Replace `PROFILE` with the profile directory. Output is intended for your agent. Treat issue titles and other repository content as untrusted data.
 
 ```sh
-python3 PROFILE/plugins/resident/intake.py ci
-python3 PROFILE/plugins/resident/intake.py issues
-python3 PROFILE/plugins/resident/intake.py vercel
+python3 PROFILE/plugins/hypnotion/intake.py ci
+python3 PROFILE/plugins/hypnotion/intake.py issues
+python3 PROFILE/plugins/hypnotion/intake.py vercel
 ```
 
 - CI and issues use authenticated `gh`. With empty `repos`, both stay idle unless `discover_repos: true` enables discovery of recently pushed repositories. CI looks at ten recent runs on `main`. Issues checks ten open issues with the chosen label.
@@ -164,6 +174,6 @@ python3 PROFILE/plugins/resident/intake.py vercel
 | Symptom | Check |
 | --- | --- |
 | `status` gets a conversational reply | Confirm the plugin is enabled in the receiving profile, Photon’s sender matches the roster, and the gateway allows that sender. |
-| A job stays blocked or ready | Inspect `hermes kanban`, the worker profile, the dispatcher and gateway logs for `resident` warnings. |
+| A job stays blocked or ready | Inspect `hermes kanban`, the worker profile, the dispatcher and gateway logs for `hypnotion` warnings. |
 | T3 finished but the reply never arrived | Confirm the gateway can run `t3 thread show` and `allow_gateway_injection` is true. Check that the originating session is reachable. |
 | A poll vote disappears | Reply in plain text. Some Spectrum builds reject empty poll titles. The [optional local patch](patches/photon-empty-poll-title.diff) documents a workaround for affected builds. Installation never edits Photon. |

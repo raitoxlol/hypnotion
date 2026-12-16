@@ -6,9 +6,9 @@ import sqlite3
 
 import pytest
 
-from conftest import resident
+from conftest import hypnotion
 
-a = resident.attention
+a = hypnotion.attention
 Signal = a.Signal
 OWNER, OTHER = "+12025550101", "+12025550102"
 TID = "11111111-1111-1111-1111-111111111111"
@@ -447,7 +447,7 @@ def test_long_completion_and_pr_changes_coalesce_and_retry_noise_clears(feed):
     assert len(feed.wakes) == 1
 
 
-def test_burst_is_one_message_and_resident_work_is_excluded(feed):
+def test_burst_is_one_message_and_hypnotion_work_is_excluded(feed):
     feed.poll()
     item = feed.set("approval")
     feed.events += [replace(item, topic=str(i), thread=str(i), label="Other project") for i in range(6)]
@@ -709,3 +709,12 @@ def test_pr_details_require_the_exact_repository_and_number(projection):
 ])
 def test_detail_filter_drops_unsafe_lines(text):
     assert not a.briefing._excerpt(text)
+
+
+def test_private_notification_already_in_the_gateway_queue(feed):
+    event = feed.set("question")
+    request = a.briefing.request([event], feed.now)
+    assert request.startswith("[Hypnotion T3 ")
+    old = request.replace("Hypnotion", "Resident")
+    assert a.briefing.parse(old) == (int(feed.now), 0, [a.briefing.key(event)])
+    assert a.briefing.parse(old.split("]")[0] + "]") is None

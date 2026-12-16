@@ -8,7 +8,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-logger = logging.getLogger("resident")
+logger = logging.getLogger("hypnotion")
 PREFIX = "kanban:"
 UNCONFIRMED = "Hermes handoff unconfirmed. Check the Kanban board and Git branch before retrying."
 
@@ -35,10 +35,16 @@ def _git(project, *args):
         text=True, stderr=subprocess.DEVNULL, timeout=15).strip()
 
 
+def _creator(branch):
+    # A queued v0.x job can start after the upgrade. Keep its branch and key paired.
+    return "resident" if branch.startswith("resident/") else "hypnotion"
+
+
 def start(spec, title, instructions):
     """Pin the configured local base. Kanban itself creates the worktree and runs the worker."""
     root = Path(spec["project"]).resolve()
     branch = spec["branch"]
+    creator = _creator(branch)
     try:
         if not (root / ".git").is_dir() or Path(_git(root, "rev-parse", "--show-toplevel")).resolve() != root:
             return None
@@ -49,22 +55,23 @@ def start(spec, title, instructions):
                 return None
             _git(root, "branch", "--no-track", branch, oid)
             card = kb.create_task(
-                conn, board=spec["board"], project_id="", assignee=spec["assignee"], created_by="resident",
+                conn, board=spec["board"], project_id="", assignee=spec["assignee"], created_by=creator,
                 title=title, workspace_kind="worktree", workspace_path=str(root), branch_name=branch,
-                idempotency_key="resident:" + branch,
+                idempotency_key=creator + ":" + branch,
                 body=instructions + "\nRead requester comments before each major step. Use kanban_block "
                 "with kind needs_input for a human decision. Include the final report in kanban_complete's result.")
         return PREFIX + card
     except Exception:
         # Never fall through to a second runner after an uncertain write to the board.
-        logger.warning("Resident could not confirm a Hermes engineering handoff", exc_info=True)
+        logger.warning("Hypnotion could not confirm a Hermes engineering handoff", exc_info=True)
         return None
 
 
 def _task(kb, conn, tid, spec):
     task = kb.get_task(conn, tid.removeprefix(PREFIX))
-    if (not task or task.created_by != "resident" or task.workspace_kind != "worktree"
-            or task.branch_name != spec["branch"] or task.idempotency_key != "resident:" + spec["branch"]):
+    creator = _creator(spec["branch"])
+    if (not task or task.created_by != creator or task.workspace_kind != "worktree"
+            or task.branch_name != spec["branch"] or task.idempotency_key != creator + ":" + spec["branch"]):
         return None
     return task
 
@@ -83,7 +90,7 @@ def read(tid, spec):
                             reason or task.last_failure_error or "Check the Kanban card.")
             return Card(task.status, task.result or "", task.workspace_path or "")
     except Exception:
-        logger.warning("Resident could not read a Hermes engineering card", exc_info=True)
+        logger.warning("Hypnotion could not read a Hermes engineering card", exc_info=True)
         return None
 
 
@@ -96,12 +103,12 @@ def steer(tid, spec, message, resume):
                 return {"error": "That Hermes job is no longer open."}
             if resume and (task.status != "blocked" or task.block_kind != "needs_input"):
                 return {"error": "Only a worker waiting for an answer can be resumed here."}
-            kb.add_comment(conn, task.id, "resident", "Owner follow-up: " + message)
+            kb.add_comment(conn, task.id, "hypnotion", "Owner follow-up: " + message)
             if resume:
                 if not kb.unblock_task(conn, task.id):
                     return {"error": "Comment added. Check the Kanban card before resuming."}
                 return {"status": "resumed"}
             return {"status": "comment added"}
     except Exception:
-        logger.warning("Resident could not confirm a Hermes follow-up", exc_info=True)
+        logger.warning("Hypnotion could not confirm a Hermes follow-up", exc_info=True)
         return {"error": "Follow-up unconfirmed. Check the Kanban card before retrying."}

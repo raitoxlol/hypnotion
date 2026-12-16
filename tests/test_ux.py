@@ -3,9 +3,9 @@ import json
 import threading
 from types import SimpleNamespace
 
-from conftest import resident
+from conftest import hypnotion
 
-ux = resident.ux
+ux = hypnotion.ux
 
 
 class Adapter:

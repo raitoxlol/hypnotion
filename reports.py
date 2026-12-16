@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from . import batches
 
-logger = logging.getLogger("resident")
+logger = logging.getLogger("hypnotion")
 DAY = 24 * 3600
 LEASE = 5 * 60
 
@@ -104,7 +104,7 @@ class Reports:
         try:
             ok = self.deliver(key, note)
         except Exception:
-            logger.warning("Resident could not deliver a queued result", exc_info=True)
+            logger.warning("Hypnotion could not deliver a queued result", exc_info=True)
             ok = False
         with self.lock, self.conn:
             self.conn.execute("UPDATE t3_reports SET claimed_at=NULL, note=? WHERE id=? AND claimed_at=?",

@@ -1,9 +1,9 @@
 import importlib
 import sqlite3
 
-from conftest import resident
+from conftest import hypnotion
 
-intake = importlib.import_module(resident.__name__ + ".intake")
+intake = importlib.import_module(hypnotion.__name__ + ".intake")
 
 
 def ledger():
@@ -43,10 +43,10 @@ def test_labeled_issues_report_once_and_forget_closed_ones():
     lg = ledger()
     feed = {"now": [{"number": 4, "title": "Crash on empty cart", "url": "https://gh/i/4"}]}
     fetch = lambda a: feed["now"]
-    assert "issue:o/r#4 [new]" in intake.issues(lg, ["o/r"], "resident", fetch)[0]
-    assert intake.issues(lg, ["o/r"], "resident", fetch) == []
+    assert "issue:o/r#4 [new]" in intake.issues(lg, ["o/r"], "hypnotion", fetch)[0]
+    assert intake.issues(lg, ["o/r"], "hypnotion", fetch) == []
     feed["now"] = []
-    intake.issues(lg, ["o/r"], "resident", fetch)
+    intake.issues(lg, ["o/r"], "hypnotion", fetch)
     assert lg.keys("issue:") == []
 
 
@@ -72,3 +72,25 @@ def test_no_implicit_repo_discovery(tmp_path, monkeypatch):
     monkeypatch.setattr(intake, "default_repos", lambda: (_ for _ in ()).throw(AssertionError()))
     for cmd in ["ci", "issues"]:
         assert intake.main(["intake.py", cmd]) == 0
+
+
+def test_intake_and_gateway_share_old_state_and_refuse_split_profiles(tmp_path, monkeypatch):
+    import pytest
+
+    monkeypatch.delenv("HYPNOTION_DATA", raising=False)
+    monkeypatch.delenv("RESIDENT_DATA", raising=False)
+    monkeypatch.setattr(intake, "__file__", str(tmp_path / "plugins/hypnotion/intake.py"))
+    new = tmp_path / "plugin-data/hypnotion"
+    old = tmp_path / "plugin-data/resident"
+    old.mkdir(parents=True)
+    assert intake.intake_dir() == new
+    (old / "paused").touch()
+    assert intake.intake_dir() == old
+    new.mkdir()
+    (new / "attention.db").touch()
+    with pytest.raises(RuntimeError, match="Both"):
+        intake.intake_dir()
+    monkeypatch.setenv("RESIDENT_DATA", str(old))
+    assert intake.intake_dir() == old
+    monkeypatch.setenv("HYPNOTION_DATA", str(new))
+    assert intake.intake_dir() == new

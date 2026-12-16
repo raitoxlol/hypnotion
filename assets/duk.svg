@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Duk, the Hypnotion rubber duck with a chat bubble wing">
+  <path fill="#FFD538" d="M26 66C19 60 15 52 15 43C15 24 30 9 49 9C69 9 84 24 84 43C84 49 82 54 80 59C96 59 108 55 115 48C118 45 122 47 122 51V67C122 97 103 117 73 117H54C26 117 9 102 9 84C9 75 15 69 26 66Z"/>
+  <path fill="#FF7048" d="M6 41C15 43 19 39 25 41C30 43 32 48 39 49Q42 50 41 53C39 59 33 63 24 63C14 63 5 56 2 47Q0 40 6 41Z"/>
+  <circle fill="#101937" cx="45" cy="38" r="6.75"/>
+  <path fill="#FFF9E9" d="M66 74H81C90 74 96 80 96 88C96 93 94 96 90 99L92 105Q92 107 90 106L80 102H66C57 102 51 96 51 88C51 80 57 74 66 74Z"/>
+</svg>

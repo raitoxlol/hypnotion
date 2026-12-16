@@ -2,7 +2,7 @@
 
 - Working tapback: if a turn is still running a few seconds after a text, tapback 👀 on it, and
   swap it for ✅ when the turn ends. No "on it" message. Skipped when the agent tapbacked itself.
-- "status": answered straight from Resident's own job tables, with no agent turn.
+- "status": answered straight from Hypnotion's own job tables, with no agent turn.
 - "bubbles on|off|1-5": rewritten to hermes-one-turn's /oneturn bubbles command.
 """
 from __future__ import annotations
@@ -16,7 +16,7 @@ from typing import Any, Callable, Iterable, Optional
 from .batches import display_state
 from .reports import Outcome
 
-logger = logging.getLogger("resident")
+logger = logging.getLogger("hypnotion")
 
 WORKING, DONE = "👀", "✅"
 ACK_AFTER_S = 6.0
@@ -112,6 +112,6 @@ class TurnAcks:
             if not self._agent_reacted_since(chat_id, began):  # the agent’s tapback wins
                 await adapter.add_reaction(chat_id, DONE, message_id)
         except Exception:
-            logger.debug("resident: working tapback failed", exc_info=True)
+            logger.debug("hypnotion: working tapback failed", exc_info=True)
         finally:
             self._watching.discard(chat_id)

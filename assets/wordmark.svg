@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-4 -6 461 107" color="#101937" role="img" aria-label="hypnotion"><g fill="none" stroke="currentColor" stroke-width="15" stroke-linejoin="round" stroke-linecap="butt">
+  <path d="M8 0V72M8 45C8 18 42 16 42 41V72"/>
+  <path d="M59.3 23L78 70M98 23L77.5 77Q72 91 57 87.5"/>
+  <g transform="translate(3 0)"><path d="M113 22V92M113 47a19.8 19.8 0 1 0 39.6 0 19.8 19.8 0 1 0-39.6 0"/>
+  <path d="M173 22V72M173 45C173 18 207 16 207 41V72"/>
+  <circle cx="247" cy="47" r="19.4"/>
+  <path d="M294 7V54Q294 68 312 64M277 29H312"/>
+  <path d="M328 26V72"/>
+  <circle cx="368" cy="47" r="19.4"/>
+  <path d="M408 22V72M408 45C408 18 442 16 442 41V72"/>
+</g></g>
+<path transform="translate(3 0)" fill="#FFD538" d="M333.8-.35A7.85 7.85 0 0 0 339 13a10.66 10.66 0 1 1-5.2-13.35Z"/></svg>

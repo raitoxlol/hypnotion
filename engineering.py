@@ -13,10 +13,10 @@ from . import blueprint, hermes_jobs
 from .core import title_from
 
 CODE_SCHEMA = {
-    "name": "resident_code",
+    "name": "hypnotion_code",
     "description": (
         "Queue one independent software change in a separate Git worktree. Use the exact configured "
-        "owner/repo. Include acceptance criteria. Use resident_batch for multiple independent "
+        "owner/repo. Include acceptance criteria. Use hypnotion_batch for multiple independent "
         "tasks. Never duplicate existing work. Default to local commits. Only request a PR if the owner "
         "explicitly asks to publish this change. Results come back to this chat."
     ),
@@ -37,10 +37,10 @@ CODE_SCHEMA = {
 
 MAX_BATCH = 8
 BATCH_SCHEMA = {
-    "name": "resident_batch",
+    "name": "hypnotion_batch",
     "description": (
         "Queue 2–8 independent software changes from one owner request for a single recap in "
-        "this chat. Each change gets its own worktree. Keep dependent edits in one resident_code "
+        "this chat. Each change gets its own worktree. Keep dependent edits in one hypnotion_code "
         "job. Use only configured repositories. Default to local commits. Set pr only on items "
         "the owner explicitly asked to publish. If any item is invalid or active, none are added."
     ),
@@ -229,7 +229,7 @@ class Engineering:
         key = hashlib.sha256(json.dumps([session_key, repo, " ".join(goal.split()), pr]).encode()).hexdigest()
         task_id = uuid.uuid4().hex
         spec = dict(project, repo=repo, goal=goal, acceptance=acceptance, actor=actor, playbook=kind,
-                    platform=platform, pr=pr, branch=f"resident/{task_id[:12]}")
+                    platform=platform, pr=pr, branch=f"hypnotion/{task_id[:12]}")
         if "factory" in project:
             try:
                 spec["workflow"] = blueprint.load(project["factory"], repo)
@@ -256,7 +256,7 @@ class Engineering:
 
     def _blocked(self, row, reason):
         tid, key, title, _ = row
-        note = ("[Resident: report this coding blocker briefly. Do not start another job automatically.]\n"
+        note = ("[Hypnotion: report this coding blocker briefly. Do not start another job automatically.]\n"
                 f"{title}\n{reason}")
         return self.watch.reports.finish(tid, key, title, "blocked", note, from_state="launching", detail=reason)
 

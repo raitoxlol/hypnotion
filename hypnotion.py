@@ -1,4 +1,4 @@
-"""Hermes-facing behavior: context for every turn in a Resident chat, and the background-job tools."""
+"""Hermes-facing behavior: context for every turn in a Hypnotion chat, and the background-job tools."""
 from __future__ import annotations
 
 import json
@@ -9,18 +9,18 @@ from typing import Any, Callable, Mapping, Optional
 from .core import TERMINAL, Job, Member, find_member, job_body, render_context, title_from
 from .store import JobStore
 
-logger = logging.getLogger("resident")
+logger = logging.getLogger("hypnotion")
 
 ToolCall = Callable[[str, dict], dict]
 SessionEnv = Callable[[str], str]
 Wake = Callable[[str, dict], None]
 
 BACKGROUND_SCHEMA = {
-    "name": "resident_background",
+    "name": "hypnotion_background",
     "description": (
         "Start work that takes more than about a minute (coding, research, multi-step changes) on a "
         "background worker, so you can keep chatting. When it finishes you are woken with the result "
-        "and should tell the user what changed. Returns a job id for resident_steer; never show it."
+        "and should tell the user what changed. Returns a job id for hypnotion_steer; never show it."
     ),
     "parameters": {
         "type": "object",
@@ -33,12 +33,12 @@ BACKGROUND_SCHEMA = {
 }
 
 STEER_SCHEMA = {
-    "name": "resident_steer",
+    "name": "hypnotion_steer",
     "description": "Pass a follow-up to a background job or a Hermes coding worker with a kanban: ID.",
     "parameters": {
         "type": "object",
         "properties": {
-            "job": {"type": "string", "description": "Job id from resident_background or the Resident context."},
+            "job": {"type": "string", "description": "Job id from hypnotion_background or the Hypnotion context."},
             "message": {"type": "string", "description": "The follow-up, in the user's words."},
             "resume": {"type": "boolean", "description": "Only for a kanban: coding job waiting for input, "
                        "when the owner answers its question. Defaults to false."},
@@ -48,7 +48,7 @@ STEER_SCHEMA = {
 }
 
 
-class Resident:
+class Hypnotion:
     def __init__(self, *, roster: Mapping[str, Member], platforms: set[str], assignee: str,
                  jobs: JobStore, call_tool: ToolCall, session_env: SessionEnv, wake: Wake):
         self.roster = roster
@@ -92,7 +92,7 @@ class Resident:
             try:
                 status = self._refresh(card_id, status)
             except Exception:
-                logger.warning("Resident could not refresh a Kanban job", exc_info=True)
+                logger.warning("Hypnotion could not refresh a Kanban job", exc_info=True)
             if status not in TERMINAL:
                 active.append(Job(card_id, title, status))
                 if len(active) == 5:

@@ -1,7 +1,7 @@
-from conftest import resident
+from conftest import hypnotion
 
-pause_mod = resident.pause
-core = resident.core
+pause_mod = hypnotion.pause
+core = hypnotion.core
 
 ROSTER = core.build_roster({"+15550100000": {"name": "Alex", "role": "owner"},
                             "+15550100001": {"name": "Sam", "role": "member"}})

@@ -13,10 +13,10 @@ import logging
 import time
 from typing import Any, Callable
 
-logger = logging.getLogger("resident")
+logger = logging.getLogger("hypnotion")
 
 REACT_SCHEMA = {
-    "name": "resident_react",
+    "name": "hypnotion_react",
     "description": (
         "React to the user's latest message with an emoji (a tapback on iMessage). ❤️ 👍 👎 😂 ‼️ ❓ "
         "are native tapbacks; any other emoji works as a custom reaction. A reaction can be the "
@@ -38,7 +38,7 @@ def resolve_adapter(gateway: Any, source: Any) -> Any:
             if adapter is not None:
                 return adapter
         except Exception:
-            logger.debug("resident: _adapter_for_source failed", exc_info=True)
+            logger.debug("hypnotion: _adapter_for_source failed", exc_info=True)
     return (getattr(gateway, "adapters", None) or {}).get(getattr(source, "platform", None))
 
 
@@ -68,7 +68,7 @@ class Reactor:
             platform = getattr(getattr(src, "platform", None), "value", getattr(src, "platform", ""))
             self._sources[f"{str(platform).lower()}:{src.chat_id}"] = src
         except Exception:
-            logger.debug("resident: could not note the inbound source", exc_info=True)
+            logger.debug("hypnotion: could not note the inbound source", exc_info=True)
         return None
 
     def react(self, args: dict, **_: Any) -> str:
