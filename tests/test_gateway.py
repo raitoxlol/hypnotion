@@ -66,7 +66,7 @@ def gateway(tmp_path, monkeypatch, request):
 
     path = data_dir("resident" if legacy else "hypnotion")
     return SimpleNamespace(fire=fire, runner=runner, src=source, replies=replies, pause=path / "paused",
-                           hooks=hooks, env=env, threads=threads, tools=tools, watch=pollers[0])
+                           hooks=hooks, env=env, threads=threads, tools=tools, watch=pollers[0], ctx=ctx)
 
 
 @pytest.mark.parametrize("gateway", ["upgrade"], indirect=True)
@@ -353,3 +353,150 @@ def test_batch_tool_and_natural_shortcut_stay_in_the_right_chat(gateway):
         assert gateway.fire("What's ready?") is None
 
     asyncio.run(run())
+
+
+@pytest.fixture
+def scheduled(gateway):
+    gateway.src.chat_type = "dm"
+    gateway.key = gateway.runner._session_key_for_source(gateway.src)
+    gateway.env.update(HERMES_SESSION_PLATFORM="photon", HERMES_SESSION_ACTOR_ID=OWNER,
+                       HERMES_SESSION_CHAT_TYPE="dm", HERMES_SESSION_CHAT_ID=gateway.src.chat_id,
+                       HERMES_SESSION_KEY=gateway.key)
+    gateway.now, gateway.sent = 1800000000, []
+    gateway.watch.crons.clock = lambda: gateway.now
+    gateway.ctx.inject_message = lambda msg, session_key: gateway.sent.append((session_key, msg)) is None
+
+    def call(action, **fields):
+        return json.loads(gateway.tools["hypnotion_cron"](dict(action=action, **fields)))
+
+    def advance(seconds=60):
+        gateway.now += seconds
+        gateway.watch.crons.poll()
+
+    gateway.call, gateway.advance = call, advance
+    return gateway
+
+
+def test_schedule_visibility_and_access(scheduled):
+    gw = scheduled
+    args = dict(name="mail", schedule="every 1m", job={"kind": "reminder", "message": "open mail"})
+    assert "hypnotion_cron" in gw.hooks["pre_llm_call"]()["context"]
+    for key, value in [("CHAT_TYPE", "group"), ("CHAT_ID", "any;-;+12025550102"), ("KEY", ""),
+                       ("ACTOR_ID", ""), ("ACTOR_ID", "+12025550102"), ("PLATFORM", "unconfigured")]:
+        name = "HERMES_SESSION_" + key
+        saved, gw.env[name] = gw.env[name], value
+        assert "error" in gw.call("create", **args)
+        assert "hypnotion_cron" not in (gw.hooks["pre_llm_call"]() or {}).get("context", "")
+        gw.env[name] = saved
+    for attr, result in [("turn_origin", "kanban"), ("cron_delivery_platforms", ()),
+                         ("webhook_delivery_platforms", ("photon",)), ("in_delegated_child", True)]:
+        setattr(gw.ctx, attr, lambda result=result: result)
+        assert "error" in gw.call("create", **args)
+        delattr(gw.ctx, attr)
+    assert gw.call("create", **args)["status"] == "created"
+    gw.ctx._gateway_injection_allowed = lambda: False
+    gw.advance()
+    assert not gw.sent and "error" in gw.call("list")
+    gw.ctx._gateway_injection_allowed = lambda: True
+    assert gw.call("show", name="mail")["state"] == "paused"
+
+
+def test_schedule_shortcuts_stop_and_read_only_reports(scheduled):
+    gw = scheduled
+
+    async def message(text):
+        assert gw.fire(text)["action"] == "skip"
+        chat, reply = await asyncio.wait_for(gw.replies.get(), 2)
+        assert chat == gw.src.chat_id
+        return reply
+
+    async def scenario():
+        assert "Weekdays" in await message("cron help")
+        assert "No schedules" in await message("Crons")
+        assert gw.fire("show me my crons") is None
+        made = gw.call("create", name="send mail", schedule="every 1m", timezone="Asia/Tokyo",
+                       repeat=4, job={"kind": "reminder", "message": "Read the draft"})
+        assert made["status"] == "created"
+        assert "send mail" in await message("crons")
+        show = await message("cron show SEND mail")
+        assert "Asia/Tokyo" in show and "Read the draft" in show and "0/4" in show
+        gw.runner._is_user_authorized_for_source = lambda src: False
+        assert gw.fire("cron remove send mail") is None
+        gw.runner._is_user_authorized_for_source = lambda src: True
+        gw.src.chat_type = "group"
+        assert "Read the draft" not in await message("cron show send mail")
+        gw.src.chat_type = "dm"
+        assert "Skipped" in await message("cron skip send mail")
+        assert "paused" in await message("cron pause send mail")
+        assert "next" in await message("cron resume send mail")
+        assert "pending" in await message("cron run send mail")
+        gw.fire("STOP")
+        gw.advance(300)
+        assert "STOP" in await message("crons")
+        assert "hypnotion_cron" not in gw.hooks["pre_llm_call"]()["context"]
+        gw.fire("RESUME")
+        gw.advance(0)
+        assert not gw.sent and "Profile paused" in await message("cron history send mail")
+        gw.advance()
+        [(key, notice)] = gw.sent
+        assert key == gw.key and "Read the draft" not in notice
+        hook = gw.hooks["pre_llm_call"]
+        gw.env["HERMES_SESSION_KEY"] = "wrong"
+        assert hook(user_message=notice, turn_id="stranger")["action"] == "block"
+        gw.env["HERMES_SESSION_KEY"] = gw.key
+        assert "Read the draft" in hook(user_message=notice, turn_id="scheduled")["context"]
+        assert gw.hooks["pre_tool_call"](turn_id="scheduled", tool_name="hypnotion_cron")["action"] == "block"
+        assert gw.hooks["pre_tool_call"](turn_id="owner", tool_name="hypnotion_cron") is None
+        gw.hooks["post_llm_call"](turn_id="scheduled")
+        assert gw.hooks["pre_tool_call"](turn_id="scheduled") is None
+        assert hook(user_message=notice, turn_id="again")["action"] == "block"
+        assert "reported" in await message("cron history send mail")
+        assert "Removed" in await message("cron remove send mail")
+        assert "No schedules" in await message("crons")
+
+    asyncio.run(scenario())
+
+
+def test_scheduled_work_brief_is_fresh_and_quiet_when_unchanged(scheduled):
+    gw = scheduled
+    gw.call("create", name="morning", schedule="every 1m", job={"kind": "brief", "only_changes": True})
+    gw.advance()
+    assert not gw.sent and gw.call("show", name="morning")["last"]["status"] == "quiet"
+    request = {"repo": "team/web", "goal": "Test Safari", "acceptance": "Loads on iPhone"}
+    assert json.loads(gw.tools["hypnotion_code"](request))["status"] == "queued"
+    gw.advance()
+    [(key, notice)] = gw.sent
+    assert key == gw.key
+    assert "Test Safari" in gw.hooks["pre_llm_call"](user_message=notice, turn_id="brief")["context"]
+    gw.advance()
+    assert len(gw.sent) == 1
+
+
+def test_scheduled_code_uses_the_same_admission_checks_and_prevents_overlap(scheduled):
+    gw = scheduled
+    first = {"repo": "team/web", "goal": "Check Safari", "acceptance": "Loads on iPhone"}
+    second = dict(first, goal="Update CSV docs")
+    third = dict(first, goal="Fix team invites")
+    for job in [dict(first, kind="code", pr=True), dict(first, kind="code", repo="other/web"),
+                dict(first, kind="code", deploy=True), {"kind": "batch", "changes": [first, first]},
+                {"kind": "batch", "changes": [first]}, {"kind": "batch", "changes": [first, dict(second, pr=True)]},
+                {"kind": "ci"}, {"kind": "issues"}, {"kind": "brief", "only_changes": "yes"},
+                {"kind": "reminder", "message": ""}, {"kind": "background", "goal": " "},
+                {"kind": "background", "goal": "test", "details": 1}]:
+        assert "error" in gw.call("create", name="invalid", schedule="every 1m", job=job)
+    assert not gw.call("list")["schedules"]
+    for name, job in [("single", dict(first, kind="code")), ("pair", {"kind": "batch", "changes": [second, third]})]:
+        assert gw.call("create", name=name, schedule="every 1m", job=job)["status"] == "created"
+    assert gw.watch.queued(gw.key) == []
+    gw.advance()
+    assert len(gw.watch.queued(gw.key)) == 3
+    rows = gw.watch._conn.execute("SELECT build,batch_id FROM t3_jobs ORDER BY rowid").fetchall()
+    assert all(json.loads(build)["pr"] is False for build, _ in rows)
+    assert rows[0][1] is None and rows[1][1] == rows[2][1] and rows[2][1]
+    gw.advance()
+    assert len(gw.watch.queued(gw.key)) == 3
+    assert all(item["last"]["status"] == "skipped" for item in gw.call("list")["schedules"])
+    gw.watch.engineering.projects.clear()
+    gw.advance()
+    assert all(item["last"]["status"] == "failed" for item in gw.call("list")["schedules"])
+    assert len(gw.watch.queued(gw.key)) == 3

@@ -29,6 +29,18 @@ def board(name):
         yield kb, conn
 
 
+def brief_task(card_id):
+    """A gateway timer has no chat tool registry. Read only the status of a tracked task."""
+    from hermes_cli import kanban_db
+    # General jobs use the selected board. Scheduled workers start on default.
+    for name in dict.fromkeys((kanban_db.get_current_board(), "default")):
+        with board(name) as (kb, conn):
+            task = kb.get_task(conn, card_id)
+            if task:
+                return {"status": task.status, "completed_at": task.completed_at}
+    return None
+
+
 def _git(project, *args):
     return subprocess.check_output(
         ["git", "-C", project, "-c", "core.hooksPath=/dev/null", *args],

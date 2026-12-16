@@ -25,7 +25,8 @@ THREAD = "11111111-2222-3333-4444-555555555555"
 RUN = f"run:thread:{THREAD}:ordinal:5"
 PR = "https://github.com/org/demo/pull/42"
 ANSWERS = ["I’ll keep an eye on it.", "The checkout retries passed.", "[SILENT]",
-           "The worker tested the retry.", "Nothing needs you."]
+           "The worker tested the retry.", "Nothing needs you.", "[SILENT]",
+           "I’ll remind you in 20 minutes.", "Check the Windows build."]
 
 
 def fixture(home, profile):
@@ -37,7 +38,7 @@ def fixture(home, profile):
     plugins = {"enabled": ["hypnotion"], "isolation": "in_process", "entries": {"hypnotion": entry}}
     model = {"provider": "custom", "default": "fixture-chat", "api_key": "fixture",
              "base_url": "https://fixture.invalid/v1", "context_length": 65536}
-    cfg = {"plugins": plugins, "model": model, "auxiliary": {"title_generation": {"enabled": False}},
+    cfg = {"plugins": plugins, "platform_toolsets": {"photon": ["hypnotion", "file"]}, "model": model, "auxiliary": {"title_generation": {"enabled": False}},
            "memory": {"memory_enabled": False, "user_profile_enabled": False},
            "display": {"tool_progress": "off", "interim_assistant_messages": False},
            "agent": {"max_turns": 3}, "streaming": {"enabled": False}}
@@ -129,8 +130,8 @@ def run(temp, scope):
     photon.set_owner_profile("demo")
     photon.set_message_handler(gateway._make_profile_message_handler("demo"))
     other.set_message_handler(gateway._handle_message)
-    now, signals = [time.time()], []
-    alerts.clock = lambda: now[0]
+    now, signals = [int(time.time())], []
+    alerts.clock = watch.crons.clock = lambda: now[0]
     alerts.read = lambda path, at, exclude: [s for s in signals if s.thread not in exclude]
     turns, requests, results = [], [], []
     original = gateway._run_agent_inner
@@ -152,13 +153,23 @@ def run(temp, scope):
         assert "morning-star-234" in wire and "Private logs" not in wire
         turn = len(turns) - 1
         # Make the model try one harmless read. The real tool executor must reject it.
-        attempt = turn == 1 and turn not in requests
+        attempt = turn in (1, 6, 7) and turn not in requests
         requests.append(turn)
         if attempt:
-            assert ANSWERS[0] in wire and "Both checkout retries passed." in last
-            call = {"name": "read_file", "arguments": json.dumps({"path": str(home / "fixture.txt")})}
+            if turn == 6:
+                # Hermes can advertise plugin tools through deferred discovery.
+                assert {"hypnotion_cron", "tool_search"} & {t["function"]["name"] for t in data["tools"]}
+                call = {"name": "hypnotion_cron", "arguments": json.dumps({
+                    "action": "create", "name": "check build", "schedule": "in 20m",
+                    "job": {"kind": "reminder", "message": "Check the Windows build."}})}
+            else:
+                if turn == 1:
+                    assert ANSWERS[0] in wire and "Both checkout retries passed." in last
+                else:
+                    assert "Check the Windows build." in last and "Read-only scheduled report" in last
+                call = {"name": "read_file", "arguments": json.dumps({"path": str(home / "fixture.txt")})}
             msg = {"role": "assistant", "content": None,
-                   "tool_calls": [{"id": "call_read", "type": "function", "function": call}]}
+                   "tool_calls": [{"id": f"call_{turn}", "type": "function", "function": call}]}
         else:
             if turn == 1:
                 assert "This notification is read-only" in last
@@ -166,7 +177,17 @@ def run(temp, scope):
                 assert RUN in last and "PR #42" not in last
             if turn == 4:
                 assert "Nothing in T3" in last
-            msg = {"role": "assistant", "content": ANSWERS[turn]}
+            if turn == 6:
+                assert "created" in last and "check build" in last
+            if turn == 7:
+                assert "Scheduled notifications are read-only" in last
+            if turn >= 8:
+                match = [name for name in ("Review the brief.", "Review the draft.") if name in last]
+                assert len(match) == 1 and "Read-only scheduled report" in last
+                answer = match[0]
+            else:
+                answer = ANSWERS[turn]
+            msg = {"role": "assistant", "content": answer}
         finish = "tool_calls" if attempt else "stop"
         base = {"id": "chatcmpl-fixture", "model": "fixture-chat", "created": int(time.time())}
         if data.get("stream"):
@@ -238,6 +259,38 @@ def run(temp, scope):
             assert len({tid for tid, _ in turns}) == 1 and not other.sent and not direct.called
             print("One owner session, agent identity, prior chat, filtered result, blocked tool, silent PR, "
                   "follow-up and pre-inference cancellation passed.")
+            await text("In twenty minutes remind me to check the Windows build.")
+            assert photon.sent[-1] == (CHAT, ANSWERS[6], profile), photon.sent
+            await text("crons")
+            await asyncio.sleep(.1)
+            assert "check build" in photon.sent[-1][1] and len(turns) == 7, photon.sent
+            now[0] += 1200
+            await asyncio.to_thread(watch.crons.poll)
+            await asyncio.sleep(.05)
+            await settle()
+            assert photon.sent[-1] == (CHAT, ANSWERS[7], profile), photon.sent
+            assert len(turns) == 8 and "Windows" not in turns[-1][1]
+            assert requests[-4:] == [6, 6, 7, 7] and len({tid for tid, _ in turns}) == 1
+            assert not other.sent and not direct.called
+            print("Real owner tool, schedule list without inference, read-only scheduled text in same profile passed.")
+
+            # Two simultaneous reports must reach the owner as separate, single-use facts.
+            cron = watch.crons
+            route = sys.modules[cron.__class__.__module__].Route.decode(
+                cron.db.execute("SELECT route FROM schedules").fetchone()[0])
+            reminders = {"brief": "Review the brief.", "draft": "Review the draft."}
+            for name, message in reminders.items():
+                made = cron.command({"action": "create", "name": name, "schedule": "in 1m",
+                                     "job": {"kind": "reminder", "message": message}}, route)
+                assert made["status"] == "created"
+            now[0] += 60
+            await asyncio.to_thread(cron.poll)
+            await asyncio.sleep(.05)
+            await settle()
+            assert len(turns) == 10 and len({tid for tid, _ in turns}) == 1, (len(turns), requests)
+            assert set(photon.sent[-2:]) == {(CHAT, msg, profile) for msg in reminders.values()}
+            assert not other.sent and not direct.called
+            print("Simultaneous scheduled reports delivered separately to the same owner.")
         finally:
             gateway._clear_plugin_message_injector()
 

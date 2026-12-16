@@ -55,9 +55,15 @@ def test_only_the_gateway_takes_the_lock_and_polls(monkeypatch, tmp_path):
     """Live bug: `hermes serve` loaded the profile plugins, took the lock first, and could not deliver."""
     pkg._stop_running_pollers()
     time.sleep(0.05)
-    polls = []
+    polls, ticks = [], []
+
+    class Schedules:
+        def tick(self, stopped):
+            ticks.append(stopped)
 
     class Counting:
+        crons = Schedules()
+
         def poll_once(self):
             polls.append(1)
 
@@ -68,7 +74,7 @@ def test_only_the_gateway_takes_the_lock_and_polls(monkeypatch, tmp_path):
     assert pkg._LOCKS.setdefault(str(path), pkg._ProcessLock(path)).held()  # taken by an older build
     pkg._start_poller(Counting(), path)
     time.sleep(0.15)
-    assert not polls
+    assert not polls and not ticks
     assert pkg._ProcessLock(path).held()  # a non-gateway process left the lock free
     pkg._stop_running_pollers()
     time.sleep(0.05)
@@ -76,8 +82,9 @@ def test_only_the_gateway_takes_the_lock_and_polls(monkeypatch, tmp_path):
     kind["v"] = "gateway"
     pkg._start_poller(Counting(), path2)
     time.sleep(0.15)
-    assert polls
+    assert polls and ticks and not ticks[0]()
     pkg._stop_running_pollers()
+    assert ticks[0]()
 
 
 def test_is_gateway_reads_the_hermes_process_kind(monkeypatch):

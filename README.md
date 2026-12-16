@@ -5,9 +5,9 @@
 [![Tests](https://github.com/raitoxlol/hypnotion/actions/workflows/tests.yml/badge.svg)](https://github.com/raitoxlol/hypnotion/actions/workflows/tests.yml)
 [![License](https://img.shields.io/badge/license-MIT-ffd538)](LICENSE)
 
-**The rubber duck that texts back.** Hypnotion is an open-source [Hermes Agent](https://github.com/NousResearch/hermes-agent) plugin. From iMessage you can hand off a draft, ask a worker to fix a bug or queue up to eight independent code changes. Questions, test results and pull request links come back to the conversation that started the work.
+**The rubber duck that texts back.** Hypnotion is an open-source [Hermes Agent](https://github.com/NousResearch/hermes-agent) plugin. From iMessage you can hand off a draft, ask a worker to fix a bug, queue up to eight independent code changes or schedule recurring work. Questions, test results and pull request links come back to the conversation that started the work.
 
-[What you can text](#what-you-can-text) · [Shortcuts](#from-your-phone) · [Quick guide (PDF)](https://www.raitox.tech/media/hypnotion/Hypnotion-Quick-Guide.pdf) · [Install](#get-started) · [Upgrade from Resident](#moving-from-resident) · [Watch 60s in 16:9](https://github.com/raitoxlol/hypnotion/releases/download/v1.0.0/Hypnotion-16x9.mp4) · [Watch 30s](https://github.com/raitoxlol/hypnotion/releases/download/v1.0.0/Hypnotion-X.mp4) · [Replay locally](#replay-the-demo)
+[What you can text](#what-you-can-text) · [Powerful crons](#powerful-crons) · [Shortcuts](#from-your-phone) · [Quick guide (PDF)](https://www.raitox.tech/media/hypnotion/Hypnotion-Quick-Guide.pdf) · [Install](#get-started) · [Upgrade from Resident](#moving-from-resident) · [Watch 60s in 16:9](https://github.com/raitoxlol/hypnotion/releases/download/v1.0.0/Hypnotion-16x9.mp4) · [Watch 30s](https://github.com/raitoxlol/hypnotion/releases/download/v1.0.0/Hypnotion-X.mp4) · [Replay locally](#replay-the-demo)
 
 > **You, last night**  Max, test Ctrl K on Windows. If it’s broken, fix it and open a PR. Prep the demo brief and draft a team update too.
 >
@@ -40,6 +40,42 @@ Use your own words. Include the source material, the result you want and a way t
 - **Draft a reply.** “Use these support notes to draft a response under 100 words. Leave it in this chat for me to edit.”
 
 These are examples of work Hermes can delegate. The worker uses its own tools and permissions. Hypnotion tracks the job and routes your replies. Use a private chat for private material.
+
+## Powerful crons
+
+In a private iMessage with your agent, give the job a name, a time and a result you want.
+
+> **You**  Every weekday at 8:15 AM Tokyo time, send me a brief on the work in this chat. Only text if something changed. Call it morning.
+>
+> **You**  `cron skip morning`
+>
+> **Hypnotion**  Skipped the next run.<br>
+> morning · brief · next 2027-01-06 08:15 Asia/Tokyo
+
+In this example you skipped Tuesday on Monday afternoon. The next brief is Wednesday. [Try the controls](https://www.raitox.tech/hypnotion#crons) or run `python -B tests/cron_replay.py` in a checkout to replay that week with a simulated clock.
+
+| Text your agent | What happens |
+| --- | --- |
+| “In 30 minutes, remind me to check the Windows build.” | One reminder in this chat. |
+| “Every Friday at 4 PM Tokyo time, draft release notes from the week’s merged PRs in team/web. Link each PR. Keep it a draft.” | A Kanban worker with repository access prepares the draft. If last Friday’s task is still open, this run skips it. |
+| “Every 20 minutes, check the Windows workflow on main in team/web. Tell me about new failures.” | Hypnotion checks recent GitHub Actions runs. The same failing revision stays quiet. |
+| “Weekdays at noon in Tokyo, tell me about new issues labeled urgent in team/web.” | Get links to newly observed open issues matching the label. |
+| “Every 15 minutes, alert me if production fails for the dashboard project on Vercel.” | Get new deployment failures. The check has no redeploy step. |
+| “On the first of each month at 9 AM UTC, regenerate the CLI reference in team/web. Run the docs build. Keep it local. Stop after three runs.” | The coding queue checks the project and acceptance criteria each time. You can also schedule 2–8 independent changes as a batch. |
+
+**Try a time before saving it.** Ask “Preview the next three runs for `15 8 * * MON-FRI` in Asia/Tokyo.” You can change the time later, ask to skip missed runs after downtime, or limit the number of automatic runs. By default the gateway catches up once after downtime.
+
+| Text this exact command | Result |
+| --- | --- |
+| `crons` · `cron help` | List this chat’s schedules or get an example. |
+| `cron show morning` · `cron history morning` | See the task, next time and limits, or the last five runs. |
+| `cron skip morning` · `cron run morning` | Skip the next occurrence or request one extra run without moving the regular time. |
+| `cron pause morning` · `cron resume morning` | Hold this schedule or resume at its next future time. |
+| `cron remove morning` | Delete the schedule and its history. Work already handed off can finish. |
+
+These exact controls use local records without calling a model. **Only an owner in the original private chat** can manage a schedule. Enable [gateway injection](#get-started) and keep the gateway running. No schedules are enabled on install. Briefs, reminders and alerts use your configured Hermes model to write the reply. Worker and coding jobs use their usual permissions and can incur costs. GitHub and Vercel need [their own setup](DESIGN.md#intake-checks).
+
+[Schedule formats, job fields and restart behavior](DESIGN.md#schedules)
 
 ## How it works
 
@@ -152,8 +188,8 @@ Send these short messages in the conversation where you started the work. [See s
 | `T3 status` or `what needs me?` | With [private T3 updates](DESIGN.md#direct-t3-alerts) enabled, check activity or ask which items need your attention. |
 | `mute T3` / `unmute T3` | Silence or restore direct T3 alerts. You can still ask for status while muted. |
 | A request that takes a while | On supported adapters, 👀 appears after six seconds and ✅ marks the end of the chat turn. The background job may still be working. |
-| `STOP` | An owner pauses new Hypnotion jobs, intake, reviews and automatic fixes across the profile. Work already running can continue. |
-| `RESUME` | An owner lifts the pause. |
+| `STOP` | An owner pauses new Hypnotion jobs, schedules, intake, reviews and automatic fixes across the profile. Work already running can continue. |
+| `RESUME` | An owner lifts the pause. Schedules skip dates missed during STOP. Individually paused schedules remain paused. |
 
 Use trusted senders only. Everyone in a group can see replies in that group. Instructions to keep work local and ask before merging or deploying are prompts. **Enforce permissions in Hermes, your Git host and your deployment platform.**
 
@@ -163,22 +199,22 @@ Use trusted senders only. Everyone in a group can see replies in that group. Ins
 - **Work you start in T3.** [Opt in to private iMessage updates](DESIGN.md#direct-t3-alerts) for questions, approvals, failures, long runs and pull requests. Your Hermes agent decides what deserves a text and writes it in your existing conversation. Ask “what needs me?” or “what did it do?” for a conversational answer. Text “only tell me when T3 needs me” to save routine updates for later.
 - **T3 CI fixes.** With `allow_pr: true` and `ci_fixes: true` on a repo, Hypnotion can ask the original worker to fix failing checks and push to its own PR branch. Text **status** to see the current fix round. CI and review share a limit of two automatic attempts per job.
 - **T3 pull request review.** Set `review: true` to request a second model’s review. This can spend model credits and ask the original worker to **push fixes** up to twice. Leave both automatic fix paths off to avoid follow-up pushes. Hypnotion itself has no merge command.
-- **[Scheduled checks](DESIGN.md#intake-checks).** A scheduler can run checks for failed GitHub Actions runs on `main`, open issues with a chosen label or failed Vercel production deployments. These checks report findings to your agent. Installation creates no schedule, and a deployment alert never triggers a redeploy on its own.
+- **[Scheduled checks](DESIGN.md#intake-checks).** Ask your agent to [schedule checks](#powerful-crons) for failed GitHub Actions runs on `main`, open issues with a chosen label or failed Vercel production deployments. These checks report findings to your agent. Installation creates no schedule, and a deployment alert never triggers a redeploy on its own.
 - **Chat controls.** The optional `hermes-one-turn` plugin handles `bubbles on`, `bubbles off` and `bubbles 1` through `bubbles 5`. Hermes’s own steer mode can fold double texts into a running turn.
 
 See the [configuration guide](DESIGN.md#optional-settings) for prerequisites, limits and troubleshooting.
 
 ## Replay the demo
 
-[Download the latest replay](https://github.com/raitoxlol/hypnotion/releases/download/v1.0.0/Hypnotion-Replay.zip) and unpack it. Run the following in the extracted `Hypnotion-Replay` folder with Git, Node.js 20+ and [uv](https://docs.astral.sh/uv/) installed.
+[Download the latest replay](https://github.com/raitoxlol/hypnotion/releases/download/v1.1.0/Hypnotion-Replay.zip) and unpack it. Run the following in the extracted `Hypnotion-Replay` folder with Git, Node.js 20+ and [uv](https://docs.astral.sh/uv/) installed.
 
 ```sh
 uv run --no-project --with-requirements requirements.txt python -B replay.py
 ```
 
-For a shorter example, run `python -B demo/alerts.py` with Python 3.11 or newer. It shows how Hermes skips a question that you’ve already answered.
+For the schedule example alone, run `python -B hypnotion/tests/cron_replay.py` with Python 3.11+ and timezone data. It uses only local fixtures. For T3 alerts, run `python -B demo/alerts.py` with Python 3.11 or newer. It shows how Hermes skips a question that you’ve already answered.
 
-The full replay runs the released plugin locally. It routes the Windows follow-up to the brief, reopens the database with three jobs still tracked and drops a question you already answered. It also creates eight worktrees, runs a shortcut test before and after the fix, counts SQLite queries and recovers a pending recap. Kanban, GitHub, Vercel, T3, workers and chat delivery use fixtures. You can try it without configuring Hermes or paying for model calls. The [Hermes integration tests](#development) separately exercise the actual Kanban dispatcher, gateway and agent loop.
+The full replay runs the released plugin locally. It routes the Windows follow-up to the brief, reopens the database with three jobs still tracked and drops a question you already answered. It previews a week of scheduled briefs, skips a day and suppresses an unchanged report after a restart. It also creates eight worktrees, runs a shortcut test before and after the fix, counts SQLite queries and recovers a pending recap. Kanban, GitHub, Vercel, T3, workers and chat delivery use fixtures. You can try it without configuring Hermes or paying for model calls. The [Hermes integration tests](#development) separately exercise the actual Kanban dispatcher, gateway and agent loop.
 
 ## Development
 
@@ -192,8 +228,8 @@ hermes plugins validate .
 
 The unit tests run offline without Hermes. Validation requires the Hermes CLI. Two optional checks run in a Python environment that contains Hermes.
 
-- `python tests/hermes_smoke.py` exercises the real dispatcher on an isolated board and temporary repository. A test callback supplies the work.
-- `python tests/hermes_alerts_smoke.py` runs the gateway and agent loop with a simulated model and a recording Photon adapter. It checks the conversation, silent replies, tool blocking and stale alerts without sending texts.
+- `python tests/hermes_smoke.py` exercises the real dispatcher on an isolated board and temporary repository. A test callback supplies the work. It also checks the owner’s reply route for a scheduled worker and prevents overlapping runs.
+- `python tests/hermes_alerts_smoke.py` runs the gateway and agent loop with a simulated model and a recording Photon adapter. It checks the conversation, silent replies, tool blocking, stale alerts and simultaneous reminders without sending real texts.
 
 For bug reports, include your Hermes version and a minimal reproduction. Remove phone numbers, credentials and private chat content.
 

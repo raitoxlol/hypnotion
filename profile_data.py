@@ -10,7 +10,7 @@ def data_namespace(root: Path) -> str:
     """
     def populated(name):
         return any((root / name / file).exists() for file in (
-            "paused", "data.db", "t3.db", "attention.db", "intake.db", "intake.json"))
+            "paused", "data.db", "t3.db", "crons.db", "attention.db", "intake.db", "intake.json"))
 
     if not populated("resident"):
         return "hypnotion"

@@ -1,7 +1,8 @@
 name: hypnotion
-version: 1.0.0
-description: "Keep Hermes working between texts. Track parallel jobs across restarts, steer workers from iMessage and let your agent decide which T3 updates deserve a text."
+version: 1.1.0
+description: "Schedule briefs, workers, code changes and alerts from iMessage. Track jobs across restarts and steer one task at a time."
 provides_tools:
+  - hypnotion_cron
   - hypnotion_code
   - hypnotion_batch
   - hypnotion_background

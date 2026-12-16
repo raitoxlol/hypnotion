@@ -173,14 +173,9 @@ class Engineering:
         if self.watch._paused():
             return {"error": "New work is paused. Wait for RESUME."}
         batch = len(changes) > 1
-        ready = []
-        for i, args in enumerate(changes, 1):
-            item = self._prepare(args, session_key, actor, platform)
-            if isinstance(item, str):
-                return {"error": f"Change {i}: {item} Nothing queued." if batch else item}
-            if any(other.key == item.key for other in ready):
-                return {"error": f"Change {i} duplicates an earlier change. Nothing queued."}
-            ready.append(item)
+        ready = self.plan(changes, session_key, actor, platform)
+        if isinstance(ready, dict):
+            return ready
 
         with self.lock, self.conn:
             self.conn.execute("BEGIN IMMEDIATE")
@@ -206,6 +201,19 @@ class Engineering:
             return {"status": "queued", **ready[0].summary()}
         return {"status": "queued", "changes": [item.summary() for item in ready],
                 "parallel_limit": self.slots, "note": "One recap when all finish. Decisions come through as needed."}
+
+    def plan(self, changes, session_key, actor, platform):
+        """Validate one submission without queuing it, including future scheduled requests."""
+        batch = len(changes) > 1
+        ready = []
+        for i, args in enumerate(changes, 1):
+            item = self._prepare(args, session_key, actor, platform)
+            if isinstance(item, str):
+                return {"error": f"Change {i}: {item} Nothing queued." if batch else item}
+            if any(other.key == item.key for other in ready):
+                return {"error": f"Change {i} duplicates an earlier change. Nothing queued."}
+            ready.append(item)
+        return ready
 
     def _prepare(self, args, session_key, actor, platform) -> Change | str:
         if not isinstance(args, dict) or not args.keys() <= CODE_SCHEMA["parameters"]["properties"].keys():

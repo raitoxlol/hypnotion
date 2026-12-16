@@ -15,17 +15,17 @@ def runs(conclusion, sha):
              "url": f"https://gh/run/{sha}"}]
 
 
-def test_failing_ci_reports_once_then_counts_fix_attempts_then_freezes_once():
+def test_failing_ci_reports_distinct_revisions_then_freezes_once():
     lg = ledger()
     feed = {"now": runs("failure", "aaa")}
     fetch = lambda args: feed["now"]
     first = intake.ci(lg, ["o/r"], fetch)
     assert len(first) == 1 and "[new]" in first[0]
     assert intake.ci(lg, ["o/r"], fetch) == []                     # same failure: quiet
-    feed["now"] = runs("failure", "bbb")                             # a fix landed, still red
+    feed["now"] = runs("failure", "bbb")                             # new failing revision
     again = intake.ci(lg, ["o/r"], fetch)
-    assert "attempt 2/2" in again[0]
-    feed["now"] = runs("failure", "ccc")                             # second fix failed too
+    assert "alert 2/2" in again[0]
+    feed["now"] = runs("failure", "ccc")                             # third failing revision
     frozen = intake.ci(lg, ["o/r"], fetch)
     assert frozen[0].startswith("FROZEN ci:o/r:test") and "roll back" in frozen[0]
     feed["now"] = runs("failure", "ddd")

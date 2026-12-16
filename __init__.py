@@ -13,13 +13,13 @@ import sys
 import threading
 from pathlib import Path
 
-from . import attention, briefing, hermes_jobs
+from . import attention, briefing, cron_chat, crons, hermes_jobs
 from .core import build_roster, coding_context, find_member
 from .engineering import BATCH_SCHEMA, CODE_SCHEMA, Engineering, projects_from
 from .hypnotion import BACKGROUND_SCHEMA, STEER_SCHEMA, Hypnotion, parse_tool_result
 from .store import JobStore
 from .qol import TurnAcks, bubbles_command, catch_up_text, is_batch, is_catch_up, is_status, status_text
-from .pause import Pause
+from .pause import Pause, RESUME_WORDS
 from .profile_data import data_namespace
 from .t3watch import REVIEW_PROMPT, T3Watch
 from .ux import REACT_SCHEMA, Reactor, resolve_adapter
@@ -226,6 +226,11 @@ def _start_poller(watch: T3Watch, lock_path) -> None:
                 continue
             if not lock.held():
                 continue
+            if getattr(watch, "crons", None) is not None:
+                try:
+                    watch.crons.tick(stop.is_set)
+                except Exception:
+                    logger.warning("hypnotion: could not poll schedules", exc_info=True)
             if getattr(watch, "attention", None) is not None:
                 try:
                     watch.poll_attention()
@@ -365,6 +370,15 @@ def register(ctx) -> None:
     def on_pre_llm_call(**kw):
         session = hypnotion._session()
         message = kw.get("user_message")
+        if token := crons.parse_request(message):
+            try:
+                route = cron_chat.route_for(session, _bound_session_key())
+                note = watch.crons.prepare(token, route, kw.get("turn_id"))
+                if note:
+                    return {"context": note}
+            except Exception:
+                logger.warning("hypnotion: skipped scheduled notification", exc_info=True)
+            return {"action": "block", "message": briefing.SILENT}
         request = briefing.parse(message)
         if request:
             # An internal veto with the silence marker skips inference and Photon delivery.
@@ -404,15 +418,21 @@ def register(ctx) -> None:
                           "asked. Acknowledge queued work briefly, then let Hypnotion report results.")
                 for title, state in watch.queued(key)[:8]:
                     extra += f"\nAlready {state}, do not duplicate: {title}"
+            route = cron_chat.route_for(session, key)
+            if route and watch.crons.authorized(route):
+                extra += "\n" + cron_chat.GUIDANCE
         return {"context": out["context"] + ("\n" + extra.strip() if extra else "")}
 
     ctx.register_hook("pre_llm_call", on_pre_llm_call)
 
     def before_tool(turn_id="", **kw):
+        if guard := watch.crons.guard(turn_id):
+            return guard
         if watch.attention:
             return watch.attention.guard(turn_id)
 
     def after_reply(turn_id="", assistant_response=None, **kw):
+        watch.crons.finish(turn_id)
         if watch.attention:
             watch.attention.finish(turn_id, assistant_response)
 
@@ -436,7 +456,7 @@ def register(ctx) -> None:
 
     acks = TurnAcks(agent_reacted_since=reactor.reacted_since)
 
-    def chat_status(session_key: str, chat_key: str, command: str, direct: bool) -> str:
+    def chat_status(session_key: str, chat_key: str, command: str, direct: bool, *, lookup=None) -> str:
         if command == "proof":
             return watch.reports.proof(session_key)
         if command == "batch":
@@ -445,7 +465,7 @@ def register(ctx) -> None:
         if direct and (command in {"t3", "attention"} or command in attention.ALERT_SETTINGS):
             managed = watch.open_in_chat(session_key) if command == "attention" else ()
             return watch.attention.reply(command, pause.paused, managed)
-        jobs = hypnotion.open_jobs(chat_key)
+        jobs = hypnotion.open_jobs(chat_key, lookup=lookup)
         tracked = watch.open_in_chat(session_key) + watch.reports.pending(session_key)
         active = status_text(tracked, [(job.title, job.status) for job in jobs])
         recent = []
@@ -457,6 +477,17 @@ def register(ctx) -> None:
             if updates:
                 active = (active + "\n" if jobs or tracked or recent else "") + updates
         return ("New work paused.\n" if pause.paused else "") + active
+
+    watch.crons = cron_chat.install(
+        ctx, hypnotion, watch, plugin_db(namespace, "crons.db"), data_path, _bound_session_key,
+        lambda route: chat_status(route.key, route.chat_key(), "catch up", False, lookup=hermes_jobs.brief_task))
+
+    async def send_cron(adapter, chat_id, args, route):
+        try:
+            text = await asyncio.to_thread(cron_chat.reply, watch.crons, args, route)
+            await adapter.send(chat_id, text)
+        except Exception:
+            logger.warning("hypnotion: schedule reply failed", exc_info=True)
 
     async def send_status(adapter, chat_id: str, chat_key: str, session_key: str, command: str, direct: bool) -> None:
         try:
@@ -479,6 +510,8 @@ def register(ctx) -> None:
             if not callable(authorize) or not authorize(src):
                 return None
             reactor.on_dispatch(event=event, gateway=gateway, **kw)
+            if member.role == "owner" and pause.paused and text.strip().lower() in RESUME_WORDS:
+                watch.crons.discard_paused()
             done = pause.on_inbound(text, (sender,))
             if done:
                 logger.info("hypnotion: %s by owner", done)
@@ -487,6 +520,13 @@ def register(ctx) -> None:
             if command and getattr(ctx, "has_plugin", lambda _: False)("hermes-one-turn"):
                 return {"action": "rewrite", "text": command}
             adapter = resolve_adapter(gateway, src)
+            if (args := cron_chat.shortcut(text)) and adapter is not None:
+                route = cron_chat.route_for({
+                    "platform": platform, "actor_id": sender, "chat_id": chat_id,
+                    "chat_type": getattr(src, "chat_type", ""), "thread_id": str(getattr(src, "thread_id", "") or ""),
+                }, gateway._session_key_for_source(src))
+                asyncio.get_running_loop().create_task(send_cron(adapter, chat_id, args, route))
+                return {"action": "skip", "reason": "hypnotion schedules"}
             direct = bool(watch.attention and watch.attention.direct(
                 platform, sender, chat_id, getattr(src, "chat_type", None)))
             shortcut = attention.command(text) if direct else None

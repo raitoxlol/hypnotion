@@ -2,9 +2,9 @@
 """Hypnotion intake: print work worth waking the agent for, or print nothing.
 
 Runs as a heartbeat_library context_cmd: `python3 intake.py ci|issues|vercel`. Quiet by default.
-Each problem is reported once. When the same root cause comes back after a fix attempt it counts
-a strike; after MAX_ATTEMPTS failed attempts the key freezes and is reported once as FROZEN so the
-agent escalates instead of looping. While Hypnotion is paused (STOP), nothing prints.
+Report each new failing revision once. After MAX_ATTEMPTS reports, freeze that key on the
+next distinct failure until recovery. A changed revision is not evidence of a repair attempt.
+While Hypnotion is paused (STOP), nothing prints.
 
 State lives next to Hypnotion's other data: <profile>/plugin-data/hypnotion/intake.db.
 """
@@ -50,7 +50,7 @@ class Ledger:
         conn.commit()
 
     def failing(self, key: str, sig: str) -> Optional[str]:
-        """'new' | 'again' (a fix landed and it still fails) | 'frozen' (tell once) | None (quiet)."""
+        """'new' | 'again' (a new failing revision) | 'frozen' (tell once) | None (quiet)."""
         row = self.conn.execute("SELECT sig, attempts, frozen, told FROM seen WHERE key = ?", (key,)).fetchone()
         if row is None:
             self._put(key, sig, 1)
@@ -91,9 +91,9 @@ class Ledger:
 
 def line(state: str, key: str, what: str, attempts: int) -> str:
     if state == "frozen":
-        return (f"FROZEN {key}: {MAX_ATTEMPTS} fixes didn't hold. Don't try again. Tell the owner what is "
-                f"failing. Ask before attempting to roll back production. {what}")
-    tag = "new" if state == "new" else f"still failing after a fix, attempt {attempts}/{MAX_ATTEMPTS}"
+        return (f"FROZEN {key}: Still failing after {MAX_ATTEMPTS} alerts. Further alerts paused until recovery. "
+                f"Do not roll back production without explicit approval. {what}")
+    tag = "new" if state == "new" else f"still failing, alert {attempts}/{MAX_ATTEMPTS}"
     return f"{key} [{tag}] {what}"
 
 
@@ -209,10 +209,10 @@ def _executor_call(token: str, tool: str, arguments: dict):
         return None
 
 
-def _vercel_via_executor(team: Optional[str]):
+def _vercel_via_executor(team: Optional[str], data_dir=None):
     """Executor's Vercel app, for when the local CLI login has gone stale."""
     try:
-        tok = json.loads((DATA.parents[1] / "mcp-tokens" / "executor.json").read_text())
+        tok = json.loads(((data_dir or DATA).parents[1] / "mcp-tokens" / "executor.json").read_text())
     except (OSError, ValueError):
         return None
     token = tok.get("access_token") or (tok.get("tokens") or {}).get("access_token")
@@ -231,7 +231,7 @@ def _vercel_via_executor(team: Optional[str]):
         return None
 
 
-def _vercel_deployments():
+def _vercel_deployments(data_dir=None):
     data = _vercel_get("/v6/deployments?limit=40&target=production")
     if data is not None:
         return data
@@ -240,7 +240,7 @@ def _vercel_deployments():
         team = json.loads((home / "config.json").read_text()).get("currentTeam")
     except (OSError, ValueError):
         team = None
-    return _vercel_via_executor(team) if settings().get("executor_fallback") is True else None
+    return _vercel_via_executor(team, data_dir) if settings(data_dir).get("executor_fallback") is True else None
 
 
 def vercel(ledger: Ledger, fetch=lambda path: _vercel_deployments()) -> list[str]:
@@ -266,16 +266,17 @@ def vercel(ledger: Ledger, fetch=lambda path: _vercel_deployments()) -> list[str
 
 # ---------- entry point ----------
 
-def settings() -> dict:
+def settings(data_dir=None) -> dict:
     try:
-        return json.loads((DATA / "intake.json").read_text())
+        settings = json.loads(((data_dir or DATA) / "intake.json").read_text())
+        return settings if isinstance(settings, dict) else {}
     except (OSError, ValueError):
         return {}
 
 
-def default_repos() -> list[str]:
+def default_repos(fetch=None) -> list[str]:
     """Repos pushed to in the last two weeks, when none are configured."""
-    found = gh(["repo", "list", "--limit", "40", "--json", "nameWithOwner,pushedAt,isArchived"]) or []
+    found = (fetch or gh)(["repo", "list", "--limit", "40", "--json", "nameWithOwner,pushedAt,isArchived"]) or []
     cutoff = time.time() - 14 * 86400
     out = []
     for r in found:

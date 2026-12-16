@@ -19,11 +19,69 @@ Use a trusted profile with `plugins.isolation: in_process`. This is a profile-wi
 
 Use the [one-time upgrade steps](README.md#moving-from-resident) before switching plugins. Stop the old gateway and any scheduled intake checks while switching. Keep a backup of the complete profile data directory, including any SQLite sidecar files. Leave the old plugin disabled. Do not run the two gateways on the same state.
 
-- New profiles use `plugin-data/hypnotion/`. An existing profile with state in `plugin-data/resident/` continues using that directory. This includes the STOP flag, all four databases, intake settings and the poller lock. The gateway and the standalone intake command use the same selection rule. Empty directories are ignored.
+- New profiles use `plugin-data/hypnotion/`. An existing profile with state in `plugin-data/resident/` continues using that directory. This includes the STOP flag, the job, schedule, T3, alert and intake databases, intake settings and the poller lock. The gateway and the standalone intake command use the same selection rule. Empty directories are ignored.
 - If both directories contain state, startup stops. Back up both while the gateway is stopped. Identify the live store, move the other outside `plugin-data/` and restart. Do not mix individual database files. Check `status` and `catch up` in the original chat.
 - Keep your existing project keys for active work. Branches and Kanban cards created under `resident/` retain their identity. New requests use `hypnotion/`. The evidence reader accepts both the old and new markers, with the same commit and test checks.
 - The default issue label on an existing store remains `resident`. Set `issue_label` explicitly to change it. Update scheduled commands to the new install path. A standalone check can use `HYPNOTION_DATA` to point to the profile’s data directory. The former `RESIDENT_DATA` variable remains a fallback.
 - To roll back, stop the gateway and disable Hypnotion before restoring the old plugin, settings and matching backup. Check for work started since that backup before requeuing anything.
+
+## Schedules
+
+The plugin exposes `hypnotion_cron` to the Hermes model. [Chat examples and direct controls](README.md#powerful-crons) cover normal use. The tool accepts a JSON object. Start with a preview to see up to three times, including UTC offsets. A preview can omit `job` and never saves anything.
+
+```json
+{
+  "action": "preview",
+  "schedule": "15 8 * * MON-FRI",
+  "timezone": "Asia/Tokyo"
+}
+```
+
+```json
+{
+  "action": "create",
+  "name": "morning",
+  "schedule": "weekdays 08:15",
+  "timezone": "Asia/Tokyo",
+  "repeat": 10,
+  "missed": "skip",
+  "job": {"kind": "brief", "only_changes": true}
+}
+```
+
+### Scheduling rules
+
+- Use `create`, `list`, `show`, `update`, `pause`, `resume`, `skip`, `run`, `remove` or `history`. Supply a name except for `list` and `preview`. Names are case-insensitive within the original owner, profile, platform, chat, thread and session. Repeating the same creation returns the existing schedule when its normalized rule and settings match. A different request under the same name requires `update`. An update can replace the time, zone, job, repeat limit or missed-run policy. Supply the complete job when replacing it.
+- `schedule` accepts five cron fields (minute, hour, day of month, month, weekday), comma-separated lists, ascending ranges, steps, three-letter English months and weekdays, and Sunday as `0` or `7`. Two restricted day fields match either day. Aliases include `@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly` and `@weekdays` (09:00 Monday through Friday). `daily 13:45`, `weekends 10:00` and `mon,wed,fri 16:30` are calendar rules too.
+- `timezone` is an IANA name. The profile zone is the default, with UTC as fallback. Calendar rules keep local time, skip nonexistent minutes at a spring transition and use the first occurrence of a repeated minute in autumn. An explicit one-time date in a missing hour is rejected. Use an ISO offset to disambiguate a one-time date.
+- `every 2h` uses elapsed time from creation. `in 30m` and `2027-06-01T09:00:00+09:00` run once. Relative durations accept minutes, hours, days or weeks, from one minute to 366 days. A day in an interval is exactly 24 hours. The gateway checks every 15 seconds, so allow for polling, load and model latency.
+- `repeat` limits scheduled attempts to 1–10,000. Zero is unlimited for recurring jobs. Quiet checks, failed handoffs and an occurrence skipped because the previous worker is busy consume an attempt. Owner skips, missed dates and extra manual runs do not. Setting `repeat` starts a new count. A manual request that coincides with a due time shares that occurrence. A finished schedule needs a new time to run again.
+- `missed` defaults to `latest`. After downtime, one due job runs and the cadence continues. `skip` drops an occurrence once it is at least a minute late. A paused schedule skips intervening times when resumed. A one-time date that passes while individually paused must be rescheduled. Profile-wide `STOP` holds dispatch and delivery. `RESUME` drops pending manual requests and scheduled notices, skips elapsed dates and leaves individual pauses in place.
+
+### Jobs and permissions
+
+Only the configured owner in a private chat can manage schedules. Gateway injection must be enabled. An automated turn, delegated agent or webhook cannot create schedules through this tool. The gateway binds each run to the original profile and checks the roster, permissions and job settings again before dispatch. Restart the gateway after editing the roster or project configuration. No operating-system cron entry is needed.
+
+| `job.kind` | Fields and result |
+| --- | --- |
+| `reminder` | `message` holds up to 4,000 characters. The agent writes a short reminder using that text as data. |
+| `brief` | Uses this chat’s current `catch up` report. `only_changes: true` suppresses empty reports and consecutive identical reports, even across restarts. |
+| `background` | Supply `goal` and optional `details`. Include the source and expected output. On the default Kanban board Hypnotion creates a blocked task, subscribes the owner to its result and releases it. A previous open task prevents another dispatch of that schedule. |
+| `code` | Supply `repo`, `goal` and `acceptance`. Optional `playbook` and `pr` follow the [engineering queue](#engineering-queue). A scheduled PR requires an explicit request and `allow_pr: true`. This can push a branch each run. |
+| `batch` | `changes` holds 2–8 independent code requests without the `kind` key. An invalid or already active change keeps the entire batch out of the queue. Normal slot limits and one combined recap apply. |
+| `ci` | Optionally narrow [configured checks](#intake-checks) by `repo` and exact `workflow` name. Checks recent completed runs on `main`. |
+| `issues` | Optionally select one `repo` or override `label` for this schedule. Reports newly observed open issues matching the label. |
+| `vercel` | Optionally limit recent production deployment failures to an exact `project` name on the active team. |
+
+GitHub checks use the configured `repos` list. Selecting a specific `repo` requires an entry in that list, even if discovery is enabled. Discovery only applies to unfiltered repository selection when `repos` is empty. The first check may report existing problems. Each schedule retains its own set of observations, separate from standalone intake. Two overlapping schedules can both report the same event. Replacing the job resets its observations. Filters apply within the [recent results returned by each source](#intake-checks).
+
+### Run history and recovery
+
+The gateway’s elected poller owns dispatch. Remote checks run separately so a slow service cannot hold a reminder. The profile’s `crons.db` stores the full job, owner route, time, counters, per-schedule observations, pending reports and the last 20 attempts per schedule. Protect it like conversation history. `cron history NAME` displays the five most recent entries. The tool’s `history` also returns the scheduled time, actual start and gateway acceptance. Removing a schedule deletes its history and pending messages. It leaves already dispatched work in its normal queue.
+
+A SQLite transaction claims each occurrence and advances the next time before any external work. Three consecutive dispatch failures pause an active schedule. A handoff still unconfirmed after 15 minutes is marked `uncertain` and future runs pause. Inspect existing work before resuming. There is no automatic replay of an uncertain external action.
+
+A `reported` run prepared text. Hypnotion sends Hermes a single-use reference scoped to the owner’s chat. The agent receives the facts as untrusted data in a turn that blocks tool calls. A refused handoff retries the notice alone, starting after 30 seconds and backing off to 15 minutes for up to 24 hours. Further runs of that schedule wait while a retry is pending. `accepted` means the gateway accepted the request. It cannot confirm receipt on the phone. Workers report completion through their usual paths.
 
 ## Engineering queue
 
@@ -156,7 +214,7 @@ For double texts, set `display.busy_input_mode: steer` and `display.busy_steer_a
 
 ### Intake checks
 
-After the plugin has loaded, run the desired command from a heartbeat or scheduler with the same profile and credentials. Replace `PROFILE` with the profile directory. Output is intended for your agent. Treat issue titles and other repository content as untrusted data.
+Use [a schedule in chat](#schedules) or, for a standalone check after the plugin has loaded, run the desired command from a heartbeat with the same profile and credentials. Replace `PROFILE` with the profile directory. Output is intended for your agent. Treat issue titles and other repository content as untrusted data.
 
 ```sh
 python3 PROFILE/plugins/hypnotion/intake.py ci
@@ -166,7 +224,7 @@ python3 PROFILE/plugins/hypnotion/intake.py vercel
 
 - CI and issues use authenticated `gh`. With empty `repos`, both stay idle unless `discover_repos: true` enables discovery of recently pushed repositories. CI looks at ten recent runs on `main`. Issues checks ten open issues with the chosen label.
 - Vercel checks up to 40 recent production deployments across the active team, independently of `repos`. It uses the local Vercel CLI login. `executor_fallback: true` also permits the profile’s Executor login to query the Vercel integration if the first request fails.
-- The first two distinct failing SHAs or deployment IDs per workflow or project produce alerts. A third produces one `FROZEN` alert. A successful run or ready deployment clears that record. These are observed failures, not proof that somebody attempted a fix. Labeled issues are reported once while they remain in the open result set.
+- The first two distinct failing SHAs or deployment IDs per workflow or project produce alerts. A third produces one `FROZEN` alert. A successful run or ready deployment clears that record. A new failing revision alone gives no evidence of a repair attempt. Labeled issues are reported once while they remain in the open result set.
 - An owner’s `STOP` suppresses intake and new automatic work. It tells the chat agent to interrupt running T3 work in the current session. It cannot guarantee cancellation, undo a push or stop a Kanban worker already in flight.
 
 ## Troubleshooting

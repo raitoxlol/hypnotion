@@ -85,22 +85,29 @@ class Hypnotion:
         jobs = self.open_jobs(self._chat_key(s)) if member else []
         return {"context": render_context(member, jobs)}
 
-    def open_jobs(self, chat_key: str) -> list[Job]:
+    def open_jobs(self, chat_key: str, *, lookup=None) -> list[Job]:
         """Apply the display limit after refreshing so closed jobs cannot hide active ones."""
         active = []
         for card_id, title, status in self.jobs.open_jobs(chat_key, TERMINAL, limit=-1):
             try:
-                status = self._refresh(card_id, status)
+                status = self._refresh(card_id, status, lookup)
             except Exception:
                 logger.warning("Hypnotion could not refresh a Kanban job", exc_info=True)
+                if lookup:
+                    status = "status unavailable"
             if status not in TERMINAL:
                 active.append(Job(card_id, title, status))
                 if len(active) == 5:
                     break
         return active
 
-    def _refresh(self, card_id: str, status: str) -> str:
-        task = self.call_tool("kanban_show", {"task_id": card_id}).get("task") or {}
+    def _refresh(self, card_id: str, status: str, lookup=None) -> str:
+        if lookup:
+            task = lookup(card_id)
+            if not task:
+                return "status unavailable"
+        else:
+            task = self.call_tool("kanban_show", {"task_id": card_id}).get("task") or {}
         fresh = task.get("status") or status
         if fresh != status:
             completed_at = (task.get("completed_at") or time.time()) if fresh in TERMINAL else None

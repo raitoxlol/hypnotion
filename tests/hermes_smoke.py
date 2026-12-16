@@ -8,6 +8,8 @@ import json
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from inspect import getclosurevars
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -30,7 +32,7 @@ def run(tmp):
         os.environ.pop(variable, None)
 
     from gateway.session_context import clear_session_vars, set_session_vars
-    from hermes_cli import kanban_db as kb, kanban_db_connect, kanban_db_dispatch
+    from hermes_cli import kanban_db as kb, kanban_db_connect, kanban_db_dispatch, kanban_db_notify
     from hermes_cli.plugins import PluginManager
     from plugins.plugin_storage import plugin_data_dir, plugin_db
     from tools.registry import registry
@@ -69,7 +71,7 @@ def run(tmp):
              for goal in ["Fix invites", "Add quick search", "Speed up projects"]]
     args = {"changes": tasks}
     assert "error" in json.loads(tools["hypnotion_batch"](args))
-    session = set_session_vars(platform="photon", user_id=OWNER, actor_id=OWNER, chat_id=OWNER, session_key=KEY)
+    session = set_session_vars(platform="photon", user_id=OWNER, actor_id=OWNER, chat_id=OWNER, chat_type="dm", session_key=KEY)
     try:
         assert json.loads(tools["hypnotion_batch"](args))["status"] == "queued"
         assert json.loads(tools["hypnotion_batch"](args))["status"] == "already active"
@@ -140,6 +142,60 @@ def run(tmp):
             assert not watch.poll_once()
             assert git(project, "rev-parse", "HEAD") == original and not git(project, "status", "--porcelain")
             print("Three Hermes worktrees · configured base · two slots · shared file flagged · one recap")
+
+            clock = [1800000000]
+            owner_watch = getclosurevars(tools["hypnotion_code"]).nonlocals["watch"]
+            cron = owner_watch.crons
+            cron.clock = lambda: clock[0]
+
+            def poll_crons():
+                # Like the gateway poller, this thread has no inbound message or actor.
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    pool.submit(cron.poll).result()
+
+            def control(action, **fields):
+                return json.loads(tools["hypnotion_cron"](dict(action=action, name="Friday prep", **fields)))
+
+            made = control("create", schedule="every 20m", job={"kind": "background", "goal": "Prepare demo"})
+            assert made["status"] == "created", made
+            clock[0] += 1200
+            poll_crons()
+            record = control("show")
+            assert record["last"]["status"] == "started", record
+            card_id = cron.db.execute("SELECT cursor FROM schedules").fetchone()[0]
+            card = kb.get_task(conn, card_id)
+            assert card and card.status == "ready" and card.assignee == "default"
+            subs = kanban_db_notify.list_notify_subs(conn, card_id)
+            assert len(subs) == 1 and subs[0]["chat_id"] == OWNER and subs[0]["delivery_mode"] == "wake"
+            assert package.JobStore(plugin_db("hypnotion")).belongs_to(card_id, f"photon:{OWNER}:")
+            updated = control("update", job={"kind": "background", "goal": "Prepare the updated demo"})
+            assert updated["status"] == "updated"
+            clock[0] += 1200
+            poll_crons()
+            assert control("show")["last"]["status"] == "skipped"
+            assert kb.complete_task(conn, card_id, result="Demo prepared", fire_lifecycle_hook=False)
+            clock[0] += 1200
+            poll_crons()
+            assert control("show")["last"]["status"] == "started"
+            next_id = cron.db.execute("SELECT cursor FROM schedules").fetchone()[0]
+            assert next_id != card_id and kb.get_task(conn, next_id).title == "Prepare the updated demo"
+            assert control("remove")["status"] == "removed"
+            print("Scheduled worker · wake subscription · prevents overlap · starts revised job after completion")
+
+            notifications = []
+            cron.deliver = lambda route, text: notifications.append((route, text)) is None
+            assert control("create", schedule="every 1m", job={"kind": "brief", "only_changes": True})["status"] == "created"
+            clock[0] += 60
+            poll_crons()
+            [(owner, message)] = notifications
+            assert owner.key == KEY
+            facts = cron.prepare(package.crons.parse_request(message), owner, "brief")
+            assert "Prepare the updated demo: ready" in facts and "Prepare demo: done" in facts, facts
+            cron.finish("brief")
+            clock[0] += 60
+            poll_crons()
+            assert len(notifications) == 1 and control("show")["last"]["status"] == "quiet"
+            print("Scheduled brief refreshed Kanban status in a gateway thread and suppressed an unchanged report")
         finally:
             conn.close()
             watch._conn.close()

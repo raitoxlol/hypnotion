@@ -140,3 +140,34 @@ def test_existing_job_db_upgrades_without_making_old_work_recent():
     assert jobs.belongs_to("card", "chat") and not jobs.recent("chat")
     jobs.set_status("card", "done", 10)
     assert not jobs.recent("chat")
+
+
+def test_timer_lookup_updates_only_the_original_chat_without_calling_chat_tools():
+    world = World()
+    chat = world.r._chat_key(world.r._session())
+    world.r.jobs.add("card", chat, "Prepare slides")
+    world.r.jobs.add("unrelated", "elsewhere", "Another owner's task")
+    seen = []
+
+    def lookup(card):
+        seen.append(card)
+        return {"status": "done"}
+
+    assert not world.r.open_jobs(chat, lookup=lookup)
+    assert not world.calls and seen == ["card"]
+    assert [row.title for row in world.r.jobs.recent(chat)] == ["Prepare slides"]
+
+
+def test_timer_lookup_does_not_present_stale_work_as_running():
+    world = World()
+    chat = world.r._chat_key(world.r._session())
+    world.r.jobs.add("card", chat, "Prepare slides")
+
+    def unavailable(card):
+        raise OSError("Board offline")
+
+    for lookup in (unavailable, lambda _: None):
+        [task] = world.r.open_jobs(chat, lookup=lookup)
+        assert task.status == "status unavailable"
+    [restored] = world.r.open_jobs(chat, lookup=lambda _: {"status": "ready"})
+    assert restored.status == "ready" and not world.calls

@@ -46,10 +46,13 @@ def is_catch_up(text: str) -> bool:
     return (text or "").strip().lower() in {"catch up", "catch up?", "what did i miss", "what did i miss?"}
 
 
+EMPTY_BRIEF = "Nothing running or new in the last 24 hours."
+
+
 def catch_up_text(active: str, recent: Iterable[Outcome]) -> str:
     latest = sorted(recent, key=lambda item: item.at, reverse=True)[:5]
     if not latest:
-        return active if active else "Nothing running or new in the last 24 hours."
+        return active or EMPTY_BRIEF
     lines = [active, "", "Last 24 hours"] if active else ["Last 24 hours"]
     for item in latest:
         line = f"• {item.title or 'T3 job'}: {item.status}"
