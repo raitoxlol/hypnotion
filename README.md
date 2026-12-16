@@ -5,35 +5,49 @@
 [![Tests](https://github.com/raitoxlol/hypnotion/actions/workflows/tests.yml/badge.svg)](https://github.com/raitoxlol/hypnotion/actions/workflows/tests.yml)
 [![License](https://img.shields.io/badge/license-MIT-ffd538)](LICENSE)
 
-**The rubber duck that texts back.** Hypnotion is an open-source plugin for [Hermes Agent](https://github.com/NousResearch/hermes-agent). Text your agent a task, change the plan with a follow-up and put your phone away. When a worker needs a decision or finishes, Hermes can text you first in the same conversation. Open jobs survive a gateway restart.
+**The rubber duck that texts back.** Hypnotion is an open-source [Hermes Agent](https://github.com/NousResearch/hermes-agent) plugin. From iMessage you can hand off a draft, ask a worker to fix a bug or queue up to eight independent code changes. Questions, test results and pull request links come back to the conversation that started the work.
 
-[Install](#get-started) · [Upgrade from Resident](#moving-from-resident) · [Try the conversation](https://www.raitox.tech/hypnotion) · [Watch 60s in 16:9](https://github.com/raitoxlol/hypnotion/releases/download/v1.0.0/Hypnotion-16x9.mp4) · [Watch 30s](https://github.com/raitoxlol/hypnotion/releases/download/v1.0.0/Hypnotion-X.mp4) · [Replay locally](#replay-the-demo)
+[What you can text](#what-you-can-text) · [Shortcuts](#from-your-phone) · [Quick guide (PDF)](https://www.raitox.tech/media/hypnotion/Hypnotion-Quick-Guide.pdf) · [Install](#get-started) · [Upgrade from Resident](#moving-from-resident) · [Watch 60s in 16:9](https://github.com/raitoxlol/hypnotion/releases/download/v1.0.0/Hypnotion-16x9.mp4) · [Watch 30s](https://github.com/raitoxlol/hypnotion/releases/download/v1.0.0/Hypnotion-X.mp4) · [Replay locally](#replay-the-demo)
 
-> **You, last night**  hey max, usual demo prep?
+> **You, last night**  Max, test Ctrl K on Windows. If it’s broken, fix it and open a PR. Prep the demo brief and draft a team update too.
 >
-> **Max**  Yep. 3 bullets. Quotes first.
+> **You**  Put Windows first in the brief.
 >
-> **You**  focus the brief on Windows
+> **Max**  Updated the brief. The shortcut test and team draft are still running.
 >
-> **Max**  Got it. Windows first.
->
-> **Max, 7 AM**  Morning. Caught a demo bug. The fix is ready.
+> **Max, 7 AM**  Ctrl K opens search on Windows now. The test passed. PR #42 is ready for your review. The brief is ready and the team note is still a draft.
 
-The [captioned film](https://www.raitox.tech/hypnotion#film) illustrates a configured Hermes profile called Max. Three jobs run in parallel. By morning, the brief, an unsent team update and a fix for review are in the original chat. [Scheduled checks](DESIGN.md#intake-checks), pull requests and T3 Code review are opt-in. You choose what ships.
+In this example, Max is a Hermes Agent with a coding project and pull requests enabled. [Watch the captioned film](https://www.raitox.tech/hypnotion#film) or [try the example replies](https://www.raitox.tech/hypnotion#shortcuts) without connecting your phone.
 
-**Already using T3 Code?** [Private updates](DESIGN.md#direct-t3-alerts) let your agent pass on a worker’s question, skip routine completions and answer “what did it do?” about the last result. Approvals stay in T3.
+## What you can text
+
+Use your own words. Include the source material, the result you want and a way to check it. Workers receive a brief and follow-up comments. Include anything they need from earlier in the conversation. The examples below use `team/web` as a configured repository.
+
+| Task | Example iMessage | What happens |
+| --- | --- | --- |
+| [Prepare a brief](DESIGN.md#general-background-work-with-hermes-kanban) | “Group these customer comments by issue. Give me three bullets and a quote for each.” | Hermes assigns the brief to a background worker. You can keep chatting while it prepares the summary. |
+| Change one job | “Put Windows first in the brief. Leave the team draft alone.” | Hermes adds your follow-up to the matching Kanban task in this chat. The other jobs keep their instructions. |
+| [Fix a bug](DESIGN.md#engineering-queue) | “In team/web, fix Ctrl K on Windows. Check that Command K still works on Mac. Keep it local.” | A worker gets its own Git worktree. Hypnotion checks the branch for a new commit and reports the result or blocker. |
+| [Answer a worker](DESIGN.md#hermes-workers) | “For the CSV export, use UTC. Resume the job.” | An owner can answer a Hermes coding worker waiting for input and release that same task. A plain comment leaves it paused. |
+| Run independent changes together | “In team/web, fix duplicate invites and add keyboard search. Test each separately.” | Queue 2–8 changes, each on its own branch. The last result triggers one recap with outcomes, blockers and any shared files Hypnotion could identify. |
+| Open a pull request | “In team/web, fix quoted CSV fields. Add a regression test and open a PR.” | With PRs enabled, the worker can push its branch. Hypnotion checks the PR against its assigned branch and base, looks up GitHub checks and returns the link. |
+| [Filter T3 Code alerts](DESIGN.md#direct-t3-alerts) | “Only tell me when T3 needs me.” | In the owner’s private chat, keep questions, approvals and failures while suppressing routine completions. Approvals stay in T3. |
+
+### Try it without a coding project
+
+- **Meeting notes.** “From these notes, list the decisions and make a checklist with an owner and deadline for each task. Mark anything missing as unknown.”
+- **Compare two documents.** “Compare these two drafts of the launch plan. List the dates that moved and quote both versions.” Provide the drafts or paths the worker can read.
+- **Draft a reply.** “Use these support notes to draft a response under 100 words. Leave it in this chat for me to edit.”
+
+These are examples of work Hermes can delegate. The worker uses its own tools and permissions. Hypnotion tracks the job and routes your replies. Use a private chat for private material.
 
 ## How it works
 
-Your Hermes chat, model, memory, skills and tools stay in place. Hypnotion runs inside the gateway. It keeps track of the work the conversation started, routes questions back while workers are busy and saves the results across restarts.
+Photon carries iMessages. Hermes handles the conversation, chooses tools and assigns workers. Hypnotion remembers which chat started each job, including after a gateway restart. It saves coding reports and retries them if Hermes is unavailable.
 
-| You want to | What runs it |
-| --- | --- |
-| Text the agent you already use | Photon carries iMessages. Hermes authorizes the sender and handles the conversation. |
-| [Prepare a brief or draft an update](DESIGN.md#general-background-work-with-hermes-kanban) | Hermes assigns a Kanban worker. Hypnotion ties the job to this chat so a follow-up can reach it and a result can come back here. |
-| Hand off 2–8 independent changes | Hypnotion checks the whole list and queues it. Your Hermes Kanban worker profile can run each change in a separate Git worktree. |
-| See what’s ready | Ask Hermes about the latest batch, or text `batch status` for a local report with progress, PR links and blockers. |
-| Get a second review or retry a failed check | An optional T3 Code project can run a reviewer and send bounded fixes back to the original worker. |
+- **Members and owners** can start and steer background jobs with a running Hermes Kanban dispatcher. Workers need access to the files or services you ask them to use.
+- **Owners** can queue changes in configured repositories. Two coding jobs can run at once by default. Set `code_slots` from 1 to 8. Queue related edits as one job. If any item in a batch is invalid or duplicates active work, the entire batch stays out of the queue.
+- **Publishing is optional.** The default request is a local commit. To request a PR, set `allow_pr: true`, provide GitHub access and push permission, then explicitly ask for one. Hypnotion has no merge or deploy command. [Review, automatic fixes, scheduled checks and direct T3 alerts](#optional-integrations) each need separate setup.
 
 ## Moving from Resident
 
@@ -96,6 +110,8 @@ To request PRs, enable `allow_pr` for the project, authenticate `gh` on the gate
 
 For a bug fix, ask “Fix the Safari login loop. Show me the failing case and the same case after the fix.” Hypnotion sends the worker a bugfix playbook. Features, refactors and performance changes get different verification instructions, inspired by [Poteto’s pstack](https://github.com/cursor/plugins/tree/main/pstack).
 
+For example, “Reduce database reads on the projects page. Measure the same 100 projects before and after. Verify that all 100 still appear.” The [performance playbook](DESIGN.md#verification) asks for comparable measurements. The count also gives the worker a way to catch a speedup caused by returning fewer projects.
+
 To require a record of what changed, copy the [factory directory](factory) into a trusted location, set the repository owner and name in [factory.yaml](factory/factory.yaml) and add its absolute directory to the matching project.
 
 ```yaml
@@ -125,17 +141,21 @@ Restart or reload the plugin. The [foreman](factory/workers/foreman/worker.md) g
 
 ## From your phone
 
+Send these short messages in the conversation where you started the work. [See sample replies](https://www.raitox.tech/hypnotion#shortcuts). The exact lookups `status`, `catch up`, `proof` and `batch status` (when a batch exists) use local records without a model call.
+
 | Send | What happens |
 | --- | --- |
-| `what’s ready?` or `how’s the batch?` | Shows the latest active or recent batch, including shared paths at completion. Use `batch status` for an instant report when a batch exists. |
 | `status` or `what’s running` | Shows tracked work, pending decisions, reports waiting for Hermes, and whether new work is paused. |
-| `proof` | Shows up to two recent factory results in this chat, including the baseline, check and result when available. No model call. |
-| `catch up` or `what did I miss?` | Adds up to five outcomes from this chat over the last 24 hours, including PR links. Use `catch up` for an instant report. |
+| `batch status` or `what’s ready?` | Shows the latest active or recent batch in request order, including queued items, blockers and PR links. At completion it flags shared paths for inspection. |
+| `catch up` or `what did I miss?` | Adds up to five recent outcomes from the past 24 hours in this chat, with PR links when available. |
+| `proof` | Shows up to two [factory reports](#run-a-software-factory) from the past 24 hours. Each shows the worker’s before, check and after observations or an evidence gap. |
+| `T3 status` or `what needs me?` | With [private T3 updates](DESIGN.md#direct-t3-alerts) enabled, check activity or ask which items need your attention. |
+| `mute T3` / `unmute T3` | Silence or restore direct T3 alerts. You can still ask for status while muted. |
 | A request that takes a while | On supported adapters, 👀 appears after six seconds and ✅ marks the end of the chat turn. The background job may still be working. |
 | `STOP` | An owner pauses new Hypnotion jobs, intake, reviews and automatic fixes across the profile. Work already running can continue. |
 | `RESUME` | An owner lifts the pause. |
 
-Owners can queue code changes and steer Hermes coding jobs. Members can start and steer general background jobs. Use trusted senders only. Everyone in a group can see replies in that group. Hypnotion asks for owner approval before merges and deployments through prompts. **Enforce permissions in Hermes, your Git host and your deployment platform.**
+Use trusted senders only. Everyone in a group can see replies in that group. Instructions to keep work local and ask before merging or deploying are prompts. **Enforce permissions in Hermes, your Git host and your deployment platform.**
 
 ## Optional integrations
 
@@ -143,7 +163,7 @@ Owners can queue code changes and steer Hermes coding jobs. Members can start an
 - **Work you start in T3.** [Opt in to private iMessage updates](DESIGN.md#direct-t3-alerts) for questions, approvals, failures, long runs and pull requests. Your Hermes agent decides what deserves a text and writes it in your existing conversation. Ask “what needs me?” or “what did it do?” for a conversational answer. Text “only tell me when T3 needs me” to save routine updates for later.
 - **T3 CI fixes.** With `allow_pr: true` and `ci_fixes: true` on a repo, Hypnotion can ask the original worker to fix failing checks and push to its own PR branch. Text **status** to see the current fix round. CI and review share a limit of two automatic attempts per job.
 - **T3 pull request review.** Set `review: true` to request a second model’s review. This can spend model credits and ask the original worker to **push fixes** up to twice. Leave both automatic fix paths off to avoid follow-up pushes. Hypnotion itself has no merge command.
-- **Intake.** Schedule checks for failed CI on `main`, labeled issues, or failed production deployments. Nothing is scheduled by installing the plugin.
+- **[Scheduled checks](DESIGN.md#intake-checks).** A scheduler can run checks for failed GitHub Actions runs on `main`, open issues with a chosen label or failed Vercel production deployments. These checks report findings to your agent. Installation creates no schedule, and a deployment alert never triggers a redeploy on its own.
 - **Chat controls.** The optional `hermes-one-turn` plugin handles `bubbles on`, `bubbles off` and `bubbles 1` through `bubbles 5`. Hermes’s own steer mode can fold double texts into a running turn.
 
 See the [configuration guide](DESIGN.md#optional-settings) for prerequisites, limits and troubleshooting.
